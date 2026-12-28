@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <title>ESCOMBRO 2.0</title>
+  <meta name="description" content="A Fita em 3D: briga de roda punk pelo Centro de SP na garoa contra a polícia e o Pato-Algoritmo. Escombro HC." />
+  <meta name="theme-color" content="#0e0a16" />
+</head>
+<body>
+  <div id="app" class="e2">
+    <canvas id="gl"></canvas>
+
+    <!-- HUD -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud__jog">
+        <canvas id="retrato" class="hud__retrato" width="64" height="64"></canvas>
+        <div class="hud__barras">
+          <div class="hud__nome" id="hud-nome"></div>
+          <div class="barra barra--vida"><i class="barra__atraso" id="vida-atraso"></i><i class="barra__cheio" id="vida"></i><b class="barra__marcas"></b></div>
+          <div class="barra barra--mosh" id="mosh-box"><i class="barra__cheio" id="mosh"></i><span data-t="hud.mosh"></span></div>
+        </div>
+      </div>
+      <div class="hud__combo" id="combo" hidden><b id="combo-n">0</b><span data-t="hud.combo"></span><em id="combo-nome"></em></div>
+      <div class="hud__chefe" id="hud-chefe" hidden>
+        <span data-t="hud.chefe"></span>
+        <div class="barra barra--chefe"><i class="barra__atraso" id="chefe-atraso"></i><i class="barra__cheio" id="chefe-vida"></i></div>
+      </div>
+      <div class="hud__vai" id="vai" hidden><span data-t="hud.vai"></span> →</div>
+      <div class="hud__aviso" id="aviso-txt"></div>
+      <div class="hud__fala" id="fala" hidden><b id="fala-quem"></b><span id="fala-txt"></span></div>
+      <div class="hud__teclas" id="teclas" data-t="ctl.teclas"></div>
+      <button class="hud__pausa" id="b-pausa" aria-label="Pausa">II</button>
+    </div>
+
+    <!-- Toque -->
+    <div id="toque" class="toque" hidden>
+      <div class="toque__zona" id="zona"></div>
+      <div class="toque__base" id="base"><i id="pino"></i></div>
+      <div class="toque__botoes">
+        <button class="bt bt--esp" id="t-esp" data-t="ctl.esp"></button>
+        <button class="bt bt--chute" id="t-chute" data-t="ctl.chute"></button>
+        <button class="bt bt--esq" id="t-esq" data-t="ctl.esquiva"></button>
+        <button class="bt bt--soco" id="t-soco" data-t="ctl.soco"></button>
+      </div>
+    </div>
+
+    <!-- Título -->
+    <section class="tela tela--titulo" id="titulo">
+      <div class="topo">
+        <button class="chip" id="b-som" aria-pressed="false">♪</button>
+        <button class="chip" data-idioma="pt">PT</button><button class="chip" data-idioma="en">EN</button><button class="chip" data-idioma="de">DE</button>
+      </div>
+      <h1 class="logo"><span class="logo__nome">ESCOMBRO</span><span class="logo__sub">2.0</span></h1>
+      <p class="fita-tag">A FITA · 3D</p>
+      <p class="premissa" data-t="titulo.premissa"></p>
+      <button class="botao botao--grande" id="b-jogar" data-t="titulo.jogar" disabled></button>
+      <p class="carregando" id="carregando" data-t="titulo.carregando"></p>
+      <a class="link" href="../escombro/index.html" data-t="titulo.fita"></a>
+      <p class="rodape">Escombro HC · Combat Records · Repetente</p>
+    </section>
+
+    <!-- Seleção -->
+    <section class="tela tela--sel" id="selecao" hidden>
+      <h2 class="titulo-tela" data-t="sel.titulo"></h2>
+      <div class="sel__info">
+        <h3 class="sel__nome" id="sel-nome"></h3>
+        <p class="sel__inst" id="sel-inst"></p>
+        <p class="sel__esp" id="sel-esp"></p>
+        <div class="stat"><span data-t="sel.forca"></span><i id="st-forca"></i></div>
+        <div class="stat"><span data-t="sel.vel"></span><i id="st-vel"></i></div>
+        <div class="stat"><span data-t="sel.alcance"></span><i id="st-alcance"></i></div>
+        <p class="sel__trava" id="sel-trava"></p>
+      </div>
+      <div class="sel__lista" id="sel-lista"></div>
+      <div class="sel__acoes">
+        <button class="botao botao--leve" id="sel-voltar">←</button>
+        <button class="botao botao--grande" id="sel-ok" data-t="sel.ok"></button>
+      </div>
+    </section>
+
+    <!-- Fases -->
+    <section class="tela tela--fases" id="fases" hidden>
+      <h2 class="titulo-tela" data-t="fase.titulo"></h2>
+      <div class="fases" id="fases-lista"></div>
+      <div class="sel__acoes"><button class="botao botao--leve" id="fases-voltar">←</button></div>
+    </section>
+
+    <!-- Cartão de história -->
+    <div class="cartao" id="cartao" hidden><small id="cartao-ano"></small><b id="cartao-nome"></b><p id="cartao-txt"></p></div>
+
+    <!-- Pausa -->
+    <section class="tela tela--pausa" id="pausa" hidden>
+      <h2 class="titulo-tela" data-t="pausa.titulo"></h2>
+      <button class="botao" id="p-voltar" data-t="pausa.voltar"></button>
+      <button class="botao botao--leve" id="p-golpes" data-t="pausa.golpes"></button>
+      <button class="botao botao--leve" id="p-som"><span data-t="pausa.som"></span>: <b id="p-som-v"></b></button>
+      <button class="botao botao--leve" id="p-sair" data-t="pausa.sair"></button>
+      <div class="golpes" id="golpes" hidden></div>
+    </section>
+
+    <!-- Continue -->
+    <section class="tela tela--cont" id="continue" hidden>
+      <h2 class="titulo-tela titulo-tela--sangue" data-t="cont.titulo"></h2>
+      <b class="cont__n" id="cont-n">9</b>
+      <button class="botao botao--grande" id="c-sim" data-t="cont.sim"></button>
+      <button class="botao botao--leve" id="c-nao" data-t="cont.nao"></button>
+    </section>
+
+    <!-- Resultado -->
+    <section class="tela tela--res" id="resultado" hidden>
+      <h2 class="titulo-tela" id="res-titulo"></h2>
+      <div class="nota" id="res-nota">S</div>
+      <p class="res__fita" id="res-fita" data-t="res.fita"></p>
+      <dl class="res__dados">
+        <dt data-t="res.tempo"></dt><dd id="res-tempo"></dd>
+        <dt data-t="res.combo"></dt><dd id="res-combo"></dd>
+        <dt data-t="res.dano"></dt><dd id="res-dano"></dd>
+        <dt data-t="res.pontos"></dt><dd id="res-pontos"></dd>
+      </dl>
+      <p class="res__breve" id="res-breve" data-t="res.breve" hidden></p>
+      <div class="sel__acoes">
+        <button class="botao botao--leve" id="r-menu" data-t="res.menu"></button>
+        <button class="botao botao--grande" id="r-prox" data-t="res.proxima"></button>
+      </div>
+    </section>
+
+    <div class="flash" id="flash"></div>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
