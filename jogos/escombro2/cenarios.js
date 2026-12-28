@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { M, registrarLuz, limparLuzes } from './motor.js';
+import { acabar, tintaGasta, peDaParede, espelho, LIGADO } from './acabamento.js';
 import { matToon, matContorno, capsula, caixa, instrumento, microfone, papelao } from './boneco3d.js';
 import * as TX from './texturas.js';
 import { PALETA as P } from '../compartilhado/paleta';
@@ -26,6 +27,7 @@ function mesh(geo, mat, o = {}) {
 const CONT = () => matContorno(P.preto, 0.012);
 function contorno(m) { m.add(new THREE.Mesh(m.geometry, CONT())); return m; }
 const std = (o) => new THREE.MeshStandardMaterial(o);
+const molhada = (m) => { m.userData.molhado = true; m.userData.relevo = { forca: 3 }; return m; };
 
 // ─── Chuva fina (garoa) e respingos ───────────────────────
 
@@ -63,13 +65,14 @@ function garoa(n = 1800) {
 
 /** Reflexo falso de uma luz no chão molhado: faixa vertical esticada em direção à câmera. */
 function reflexo(x, z, cor, larg = 0.5, comp = 3.2, forca = 0.55) {
-  const u = { uCor: { value: COR(cor) }, uF: { value: forca } };
+  // com o espelho da poça, a mancha pintada vira só um complemento
+  const u = { uCor: { value: COR(cor) }, uF: { value: LIGADO && espelho.ligado ? forca * 0.35 : forca } };
   const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
     uniforms: u,
     vertexShader: /* glsl */`varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
     fragmentShader: /* glsl */`uniform vec3 uCor; uniform float uF; varying vec2 vU;
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
-      void main(){ float x = abs(vU.x - .5) * 2.; float a = max(0., 1. - x*x) * pow(clamp(vU.y, 0., 1.), 1.6) * uF; a *= .7 + .3 * h(floor(vU*vec2(6.,40.))); gl_FragColor = vec4(uCor * a, 1.); }`,
+      void main(){ float x = abs(vU.x - .5) * 2.; float a = max(0., 1. - x*x) * pow(clamp(vU.y, 0., 1.), 1.6) * uF; a *= .7 + .3 * h(floor(vU*vec2(6.,40.)));${LIGADO ? ' a *= smoothstep(1., .72, vU.y) * smoothstep(1., .35, x);' : ''} gl_FragColor = vec4(uCor * a, 1.); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   m.scale.set(larg, 1, comp);
@@ -310,15 +313,16 @@ function centro() {
   const XI = -10, XF = 104;
   const ZN = -5.2; // fachadas do lado norte
   // Rua (asfalto molhado)
-  const asf = TX.asfalto();
+  const asf = TX.asfalto(!LIGADO);
   asf.map.repeat.set((XF - XI) / 6, 2); asf.rough.repeat.set((XF - XI) / 6, 2);
-  const rua = mesh(new THREE.PlaneGeometry(XF - XI, 7.2).rotateX(-Math.PI / 2), std({ map: asf.map, roughnessMap: asf.rough, roughness: 1, metalness: 0.0, color: '#ffffff' }), { p: [(XI + XF) / 2, 0, 0.4], sombra: false });
+  const rua = mesh(new THREE.PlaneGeometry(XF - XI, 7.2).rotateX(-Math.PI / 2), molhada(std({ map: asf.map, roughnessMap: asf.rough, roughness: 1, metalness: 0.0, color: '#ffffff' })), { p: [(XI + XF) / 2, 0, 0.4], sombra: false });
   rua.receiveShadow = true;
   grupo.add(rua);
   // faixa central amarela e faixa de pedestre
-  const faixa = new THREE.MeshBasicMaterial({ color: COR('#c99a1c').multiplyScalar(0.6) });
+  const faixa = tintaGasta('#c99a1c', 0.6);
   for (let x = XI; x < 64; x += 4) grupo.add(mesh(new THREE.PlaneGeometry(2.2, 0.12).rotateX(-Math.PI / 2), faixa, { p: [x, 0.012, 0.4], sombra: false }));
-  for (const fx of [16, 52]) for (let k = 0; k < 7; k++) grupo.add(mesh(new THREE.PlaneGeometry(0.45, 3.0).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: COR('#d9d4c7').multiplyScalar(0.55) }), { p: [fx - 1.6 + k * 0.55, 0.013, 0.4], sombra: false }));
+  const tintaPed = tintaGasta('#d9d4c7', 0.55);
+  for (const fx of [16, 52]) for (let k = 0; k < 7; k++) grupo.add(mesh(new THREE.PlaneGeometry(0.45, 3.0).rotateX(-Math.PI / 2), tintaPed, { p: [fx - 1.6 + k * 0.55, 0.013, 0.4], sombra: false }));
   // Calçadas de pedra portuguesa
   const pp = TX.pedraPortuguesa();
   pp.repeat.set((XF - XI) / 4, 0.6);
@@ -330,10 +334,12 @@ function centro() {
   const guia = matToon(P.cimento, { rim: 0.2 });
   grupo.add(mesh(caixa(XF - XI, 0.07, 0.18, 0.02), guia, { p: [(XI + XF) / 2, 0.02, -2.8] }));
   grupo.add(mesh(caixa(68 - XI, 0.07, 0.18, 0.02), guia, { p: [(XI + 68) / 2, 0.02, 4.0] }));
+  // encontro da fachada com a calçada, e da guia com a rua
+  grupo.add(peDaParede(-12, 66, ZN, 1.1, 0.7), peDaParede(XI, XF, -2.71, 0.45, 0.6, 0.016));
   // Largo do Paissandu: praça larga no fim
   const pp3 = TX.pedraPortuguesa(); pp3.repeat.set(6, 5);
   grupo.add(mesh(new THREE.PlaneGeometry(34, 22).rotateX(-Math.PI / 2), std({ map: pp3, roughness: 0.5, color: '#8e889c' }), { p: [83, 0.012, -6.6], sombra: false }));
-  grupo.add(mesh(new THREE.PlaneGeometry(36, 10).rotateX(-Math.PI / 2), std({ map: asf.map, roughnessMap: asf.rough, roughness: 1 }), { p: [83, 0.004, 6.2], sombra: false }));
+  grupo.add(mesh(new THREE.PlaneGeometry(36, 10).rotateX(-Math.PI / 2), molhada(std({ map: asf.map, roughnessMap: asf.rough, roughness: 1 })), { p: [83, 0.004, 6.2], sombra: false }));
 
   // Fachadas do lado norte
   const obst = [];
@@ -472,12 +478,12 @@ function centro() {
 
   // Chuva e névoa baixa
   const chuva = garoa(M.q >= 2 ? 2200 : 1100);
-  grupo.add(chuva.obj);
+  grupo.add(chuva.obj); espelho.ignorar(chuva.obj);
   const nevoas = [];
   for (let i = 0; i < 10; i++) {
     const n = mesh(new THREE.PlaneGeometry(14, 3), new THREE.MeshBasicMaterial({ color: '#4a3a6a', transparent: true, opacity: 0.08, depthWrite: false }), { p: [-4 + i * 11, 1.2, -4.8 + (i % 3) * 0.6], sombra: false });
     n.renderOrder = 5;
-    grupo.add(n); nevoas.push(n);
+    grupo.add(n); nevoas.push(n); espelho.ignorar(n);
   }
   // respingos de chuva no chão
   const resp = [];
@@ -694,7 +700,10 @@ let atual = null;
 export function montarCenario(tipo) {
   if (atual) { M.scene.remove(atual.grupo); atual.grupo.traverse((o) => { o.geometry?.dispose?.(); }); }
   limparLuzes();
+  espelho.limpar();
+  espelho.ligar(tipo !== 'ensaio' && M.q >= 2 && !M.semEspelho); // o estúdio é seco
   atual = tipo === 'ensaio' ? estudio() : centro();
+  acabar(atual.grupo);
   M.scene.add(atual.grupo);
   atual.tipo = tipo;
   return atual;

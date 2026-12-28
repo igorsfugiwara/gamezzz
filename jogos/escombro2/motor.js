@@ -10,6 +10,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { ambiente, espelhar, espelho } from './acabamento.js';
 
 export const M = {
   renderer: null, scene: null, cam: null, composer: null, bloom: null, grade: null,
@@ -66,6 +67,8 @@ export function iniciarMotor(canvas) {
     M.luzes.push(l);
   }
 
+  ambiente(r);
+  espelho.ligar(M.q >= 2);
   montarComposer();
   redimensionar();
   addEventListener('resize', redimensionar);
@@ -212,7 +215,8 @@ function autoQualidade(dt) {
   const fps = medN / medAcum;
   medT = 0; medN = 0; medAcum = 0;
   if (fps < 40) {
-    if (M.prEscala > 0.72) { M.prEscala -= 0.14; redimensionar(); }
+    if (espelho.ligado) { M.semEspelho = true; espelho.ligar(false); } // o mais caro sai primeiro
+    else if (M.prEscala > 0.72) { M.prEscala -= 0.14; redimensionar(); }
     else if (M.renderer.shadowMap.enabled && M.q > 0) { M.renderer.shadowMap.enabled = false; M.sol.castShadow = false; }
     else if (M.bloom.enabled) M.bloom.enabled = false;
     else travado = true;
@@ -224,6 +228,7 @@ export function renderizar(dt, t) {
   escolherLuzes(t);
   M.grade.uniforms.uT.value = t;
   autoQualidade(dt);
+  espelhar(M.renderer, M.scene, M.cam, M.grade.uniforms.uRes.value.x, M.grade.uniforms.uRes.value.y, t);
   M.composer.render(dt);
 }
 

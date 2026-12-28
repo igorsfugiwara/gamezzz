@@ -27,8 +27,8 @@ function ruido(g, w, h, a, n = 4000, cores = ['#000', '#fff']) {
   g.globalAlpha = 1;
 }
 
-/** Asfalto: cor + mapa de rugosidade (poças = liso). */
-export function asfalto() {
+/** Asfalto: cor + mapa de rugosidade (poças = liso). Com o acabamento ligado, a poça vem do shader. */
+export function asfalto(pocas = true) {
   semear(3);
   const W = 512, c = tela(W, W), g = c.getContext('2d');
   g.fillStyle = '#2a2733'; g.fillRect(0, 0, W, W);
@@ -42,7 +42,7 @@ export function asfalto() {
   q.fillStyle = '#c8c8c8'; q.fillRect(0, 0, W, W);
   ruido(q, W, W, 0.4, 9000, ['#8a8a8a', '#ffffff']);
   // poças: manchas lisas e escuras
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (pocas ? 9 : 0); i++) {
     const x = rnd() * W, y = rnd() * W, rx = 30 + rnd() * 80, ry = 16 + rnd() * 40;
     const gr = q.createRadialGradient(x, y, 0, x, y, rx);
     gr.addColorStop(0, '#101010'); gr.addColorStop(0.7, '#202020'); gr.addColorStop(1, 'rgba(200,200,200,0)');
