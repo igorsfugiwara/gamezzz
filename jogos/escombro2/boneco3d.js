@@ -88,7 +88,8 @@ export function matToon(cor, o = {}) {
       // cor de duas regiões + margem com sinal: a fronteira é cortada por pixel (borda reta, sem serrilhado)
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float decal;\nattribute vec4 cor2;\nattribute float marg;\nattribute vec3 cil;\nvarying float vDecal;\nvarying vec4 vCor2;\nvarying float vMarg;\nvarying vec3 vCil;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDecal = decal; vCor2 = cor2; vMarg = marg; vCil = cil;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDecal;\nvarying vec4 vCor2;\nvarying float vMarg;\nvarying vec3 vCil;')
+      if (o.decal === 'foto') { sh.uniforms.uPele = { value: new THREE.Color(o.pele ?? '#c98a5a') }; sh.uniforms.uFotoPelo = { value: o.fotoPelo ?? 1 }; }
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (o.decal === 'foto' ? 'uniform vec3 uPele;\nuniform float uFotoPelo;\n' : '') + 'varying float vDecal;\nvarying vec4 vCor2;\nvarying float vMarg;\nvarying vec3 vCil;')
         .replace('#include <map_fragment>', '')
         .replace('#include <color_fragment>', `vec4 cR = vMarg >= 0.0 ? vColor : vCor2;
           vec3 corV = cR.rgb;
@@ -97,7 +98,15 @@ export function matToon(cor, o = {}) {
             // mapeamento cilíndrico: no triângulo que cruza a costura, usa o U deslocado de meia volta
             if (vCil.z > vCil.y + 0.01) { float w = vCil.z - vCil.y; if (fwidth(uvD.x) > 0.3 * w) uvD.x = vCil.y + fract((vCil.x - vCil.y) / w + 0.5) * w; }
             vec4 tx = texture2D(map, uvD);
-            ${o.decal === 'mult' ? 'corV *= mix(vec3(1.0), tx.rgb, smoothstep(0.3, 0.9, vDecal) * step(0.5, cR.a));' : 'if (cR.a > 0.5 && vDecal > 0.985) corV = tx.rgb;'}
+            ${o.decal === 'foto'
+              ? `float kAO = clamp(dot(corV, vec3(1.0)) / max(dot(uPele, vec3(1.0)), 1e-3), 0.45, 1.05);
+                 float ehPele = step(0.98, vDecal);
+                 kAO = mix(1.0, kAO, 0.7 * ehPele); // pelo (0,96) não tem a oclusão da pele
+                 // no pelo a foto só entra onde ela é escura (fio de barba), senão a pele da foto vaza para a barba esculpida
+                 float lumF = dot(tx.rgb, vec3(0.299, 0.587, 0.114));
+                 float kPelo = mix(uFotoPelo * smoothstep(0.34, 0.2, lumF), 1.0, ehPele);
+                 corV = mix(corV, tx.rgb * kAO, tx.a * kPelo * smoothstep(0.3, 0.9, vDecal) * step(0.5, cR.a));`
+              : o.decal === 'mult' ? 'corV *= mix(vec3(1.0), tx.rgb, smoothstep(0.3, 0.9, vDecal) * step(0.5, cR.a));' : 'if (cR.a > 0.5 && vDecal > 0.985) corV = tx.rgb;'}
           #endif
           diffuseColor.rgb *= corV;`);
     }
@@ -119,7 +128,8 @@ export function matToon(cor, o = {}) {
             float fio = sin(q.x * 1300.0 + sin(q.y * 90.0) * 3.0 + q.z * 900.0) * 0.6 + sin(q.z * 1700.0 - q.x * 500.0) * 0.4;
             hRel = mTec * (dobra * 0.0035 + trama * 0.00018) + mPelo * fio * 0.0005;
             // fundo da dobra escurece (o vinco recebe menos luz)
-            diffuseColor.rgb *= 1.0 - mTec * 0.22 * smoothstep(0.1, 1.0, -dobra);
+            diffuseColor.rgb *= 1.0 - mTec * 0.34 * smoothstep(0.1, 1.0, -dobra);
+            diffuseColor.rgb *= 1.0 + mTec * 0.1 * smoothstep(0.4, 1.0, dobra); // topo da dobra pega luz
             diffuseColor.rgb *= 1.0 - mPelo * 0.18 * (0.5 + 0.5 * fio);
             roughnessFactor = mix(roughnessFactor, 0.95, mTec);
           }`)
@@ -145,7 +155,7 @@ export function matToon(cor, o = {}) {
         outgoingLight = mix(outgoingLight, vec3(1.6, 1.45, 1.3), uFlash);
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => (o.decal === 'mult' ? 'toonSFDecalM' : o.decal ? 'toonSFDecal' : 'toonSF') + (o.rosto ? 'R' : '') + (o.liso ? 'L' : '') + (o.liso && o.tecido ? 'T' : '');
+  m.customProgramCacheKey = () => (o.decal === 'foto' ? 'toonSFDecalF' : o.decal === 'mult' ? 'toonSFDecalM' : o.decal ? 'toonSFDecal' : 'toonSF') + (o.rosto ? 'R' : '') + (o.liso ? 'L' : '') + (o.liso && o.tecido ? 'T' : '');
   return m;
 }
 
@@ -495,6 +505,83 @@ function pintarAtlas(f, rep) {
   return t;
 }
 
+/**
+ * Rosto de foto (o jeito dos jogos de luta do PS2): a foto do integrante é
+ * projetada de frente na cabeça esculpida, alinhada pelos olhos e pela boca.
+ * Na largura a escala é uma só (pela distância entre os olhos); na altura
+ * a parte de baixo estica até a boca da foto bater na boca da malha (as
+ * fotos foram tiradas com a cabeça inclinada para a frente). A borda some
+ * num degradê até a cor da pele.
+ */
+const FOTOS_ROSTO = {
+  igor: new URL('./rostos/igor.jpg', import.meta.url).href,
+  pucci: new URL('./rostos/pucci.jpg', import.meta.url).href,
+  renato: new URL('./rostos/renato.jpg', import.meta.url).href,
+  vocal: new URL('./rostos/vocal.jpg', import.meta.url).href,
+};
+const _imgRosto = {};
+function imagemRosto(id) {
+  if (!_imgRosto[id]) _imgRosto[id] = new Promise((ok, erro) => { const im = new Image(); im.onload = () => ok(im); im.onerror = erro; im.src = FOTOS_ROSTO[id]; });
+  return _imgRosto[id];
+}
+function pintarRostoFoto(f, info) {
+  const T = 512, c = tela(T, T), g = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 4;
+  const fo = f.foto;
+  const U = (x) => ((x - ROSTO.x0) / (ROSTO.x1 - ROSTO.x0)) * T, V = (y) => ((ROSTO.y1 - y) / (ROSTO.y1 - ROSTO.y0)) * T;
+  const pxM = T / (ROSTO.x1 - ROSTO.x0), k = info.HS;
+  imagemRosto(fo.id).then((im) => {
+    const [eL, eR] = fo.olhos, bo = fo.boca;
+    const pm = [(eL[0] + eR[0]) / 2, (eL[1] + eR[1]) / 2];
+    const a = Math.atan2(eR[1] - eL[1], eR[0] - eL[0]);
+    // boca da foto medida perpendicular à linha dos olhos
+    const dB = (bo[0] - pm[0]) * -Math.sin(a) + (bo[1] - pm[1]) * Math.cos(a);
+    const mE = [(U(info.olhos[0][0]) + U(info.olhos[1][0])) / 2, V(info.olhos[0][1])];
+    const sx = (U(info.olhos[1][0]) - U(info.olhos[0][0])) / Math.hypot(eR[0] - eL[0], eR[1] - eL[1]);
+    const syB = (V(info.boca[1]) - mE[1]) / dB;
+    const syC = sx * (fo.testaEstica ?? 1.12);
+    g.filter = fo.filtro ?? 'saturate(1.18) contrast(1.06)';
+    for (const [y0, y1, sy] of [[0, mE[1], syC], [mE[1], T, syB]]) {
+      g.save();
+      g.beginPath(); g.rect(0, y0, T, y1 - y0 + (y0 ? 0 : 1)); g.clip();
+      g.translate(mE[0], mE[1]); g.scale(sx, sy); g.rotate(-a); g.translate(-pm[0], -pm[1]);
+      g.drawImage(im, 0, 0);
+      g.restore();
+    }
+    g.filter = 'none';
+    // cor: puxa a média da pele da foto (entre os olhos e a boca) para a pele da ficha, senão a borda aparece
+    {
+      const x0 = Math.round(mE[0] - 0.05 * k * pxM), x1 = Math.round(mE[0] + 0.05 * k * pxM);
+      const y0 = Math.round(mE[1] + 0.008 * k * pxM), y1 = Math.round(V(info.boca[1]) - 0.008 * k * pxM);
+      const id = g.getImageData(0, 0, T, T), d = id.data;
+      let r = 0, gg = 0, b = 0, n = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const i = (y * T + x) * 4, l = d[i] + d[i + 1] + d[i + 2];
+        if (d[i + 3] > 200 && l > 120) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; }
+      }
+      if (n > 50) {
+        const hx = parseInt((f.pele ?? '#c98a5a').slice(1), 16), q = fo.corPele ?? 0.6; // em sRGB, igual ao canvas
+        const kr = 1 + ((hx >> 16) / (r / n) - 1) * q, kg = 1 + (((hx >> 8) & 255) / (gg / n) - 1) * q, kb = 1 + ((hx & 255) / (b / n) - 1) * q;
+        const lim = (v) => Math.max(0.7, Math.min(1.5, v));
+        const [ar, ag, ab] = [lim(kr), lim(kg), lim(kb)];
+        for (let i = 0; i < d.length; i += 4) { d[i] = Math.min(255, d[i] * ar); d[i + 1] = Math.min(255, d[i + 1] * ag); d[i + 2] = Math.min(255, d[i + 2] * ab); }
+        g.putImageData(id, 0, 0);
+      }
+    }
+    // máscara: elipse do rosto com borda em degradê
+    const topo = V(info.olhos[0][1] + (fo.testa ?? 0.05) * k), baixo = V(info.queixo[1] - (fo.baixo ?? 0.012) * k);
+    const cy = (topo + baixo) / 2, ry = (baixo - topo) / 2, rx = (fo.largura ?? 0.068) * k * pxM;
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(fo.duro ?? 0.6, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'destination-in';
+    g.save(); g.translate(mE[0], cy); g.scale(rx, ry); g.fillStyle = gr; g.fillRect(-1, -1, 2, 2); g.restore();
+    g.globalCompositeOperation = 'source-over';
+    tex.needsUpdate = true;
+  }).catch(() => {});
+  return tex;
+}
+
 /** Marcas do rosto novo, em branco = sem efeito (o shader multiplica pela cor da pele). */
 function pintarRosto(f, info) {
   const T = ROSTO.tam, c = tela(T, T), g = c.getContext('2d');
@@ -764,7 +851,7 @@ export function tarefasDe(f) {
   if (f.rosto) t.push({ chave: chaveCabeca(f), tipo: 'cabeca', f, h: RES_CABECA });
   return t;
 }
-const chaveCabeca = (f) => 'cab|' + JSON.stringify([f.rosto, !!f.barba, !!f.cabelao, f.estilo, !!f.tatuagemCabeca]);
+const chaveCabeca = (f) => 'cab|' + JSON.stringify([f.rosto, !!f.barba, !!f.cabelao, f.estilo, !!f.tatuagemCabeca, !!(REALISTA && f.foto)]);
 
 // ─── Boneco esculpido + esqueleto ─────────────────────────
 
@@ -924,7 +1011,8 @@ export class Boneco {
     });
     geo.setAttribute('color', c1); geo.setAttribute('cor2', c2);
     if (REALISTA) geo.setAttribute('tecido', atributoTecido(base));
-    const mat = matToon('#ffffff', { map: pintarRosto(f, info), vertexColors: true, decal: 'mult', rosto: true, rim: REALISTA ? 0.12 : 0.22, flash: this.flash, some: this.some, liso: REALISTA, tecido: REALISTA, aspereza: 0.62 });
+    const foto = REALISTA && f.foto && FOTOS_ROSTO[f.foto.id];
+    const mat = matToon('#ffffff', { map: foto ? pintarRostoFoto(f, info) : pintarRosto(f, info), vertexColors: true, decal: foto ? 'foto' : 'mult', pele: f.pele, fotoPelo: f.foto?.pelo ?? 1, rosto: true, rim: REALISTA ? 0.12 : 0.22, flash: this.flash, some: this.some, liso: REALISTA, tecido: REALISTA, aspereza: 0.62 });
     this.mats.push(mat);
     const cabeca = new THREE.SkinnedMesh(geo, mat);
     cabeca.castShadow = true; cabeca.frustumCulled = false;
@@ -955,7 +1043,8 @@ export class Boneco {
     const supGeo = new THREE.SphereGeometry(1, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2 + alfa - eU);
     const alfaL = 0.3, eL = -0.42 - (ro.olhoBaixo ?? 0) * 0.15;
     const infGeo = new THREE.SphereGeometry(1, 28, 6, 0, Math.PI * 2, Math.PI - (Math.PI / 2 + alfaL + eL), Math.PI / 2 + alfaL + eL);
-    info.olhos.forEach((c, i) => {
+    const olhoDaFoto = REALISTA && f.foto && FOTOS_ROSTO[f.foto.id] && f.foto.olho3d !== true;
+    if (!olhoDaFoto) info.olhos.forEach((c, i) => {
       const s = i ? 1 : -1;
       const R = info.OR;
       const g = new THREE.Group();
@@ -1194,24 +1283,32 @@ export const FICHAS = {
   // Lingão (da foto): careca, pele morena, barba preta cheia com bigode, sobrancelha grossa reta, alargador preto;
   // camiseta preta larga, bermuda preta abaixo do joelho, meião listrado, tênis preto e branco; Jazz Bass.
   igor: {
+    // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
+    foto: { id: 'igor', olhos: [[97, 111], [144, 109]], boca: [120, 145], testa: 0.1, largura: 0.088, baixo: 0.05 },
     camisaLarga: true, pele: '#c08d68', cabelo: P.noite, cabeloBarba: '#2a2220', camisa: PRETO, calca: PRETO, estilo: 'careca', barba: true, alargador: true, gordura: 0.5, bermuda: true, meia: true, meiaListrada: true, meiaTopo: 0.34, corMeia: '#18161c', corListra: '#8e8b97', manga: 0.8, estampa: 'ESCOMBRO', estampaTipo: 'raio', sapato: P.noite, sola: P.papel, instrumento: 'baixo', cor: P.neon_roxo, escala: 1.0, olhos: '#24160f', labio: '#a2684f',
     rosto: { larg: 1.03, cranio: 1.04, alturaCranio: 1.02, mandibula: 1.02, queixo: 1.0, nariz: 0.95, narizLarg: 1.18, macas: 1.08, bochecha: 0.25, labios: 1.15, olhoAberto: 0.36, olhoInc: 0.1, olheira: 0.4, sobr: { esp: 1.15, cai: 0.35, arco: -0.15 }, barba: { esp: 0.011, comp: 0.036, ponta: 0.4, canto: [0.031, 1.62], costeleta: [0.09, 1.672], atras: -0.035 } },
   },
   // Henrique Pucci (da foto): cabelo preto comprido até o peito, boné preto aba reta com estampa verde, rosto fino de maçã alta, sem bigode;
   // camiseta preta com caveira, braços fechados de tatuagem, calça jeans preta e tênis preto de cano alto; baquetas.
   pucci: {
+    // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
+    foto: { id: 'pucci', olhos: [[96, 111], [145, 109]], boca: [116, 152], testa: 0.045, largura: 0.08, baixo: 0.02 },
     camisaLarga: true, pele: '#c99a74', cabelo: '#1b161a', camisa: PRETO, calca: '#1c1a22', estilo: 'bone', abaReta: true, abaBaixo: '#3a2f2a', estampaBone: 'verde', cabelao: true, tatuagem: true, tatuagemCor: true, magro: true, braco: 1.1, escala: 1.03, estampa: 'HC', estampaTipo: 'tonal', sapato: P.noite, sola: '#2a2730', instrumento: 'baquetas', cor: P.laranja, semente: 11, olhos: '#24160f', labio: '#ad7a63',
     rosto: { larg: 0.93, mandibula: 0.88, queixo: 0.9, rostoComprido: 0.15, queixoFrente: 0.006, nariz: 0.9, narizLarg: 0.95, macas: 1.2, bochecha: -0.5, labios: 0.72, focinho: 0.65, olhoAberto: 0.3, olhoInc: 0.06, olheira: 0.6, vincos: 0.4, sorriso: 0.8, sobr: { esp: 0.8, cai: -0.2, arco: 0.4, sobe: 1 }, sombraBarba: 0.5 },
   },
   // Renato Titcho (da foto): o mais baixo; pele clara rosada, olho azul, barba cheia grisalha comprida, boné preto liso de aba curva;
   // braços e pernas tatuados, bermuda; o mais rápido; Telecaster.
   renato: {
+    // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
+    foto: { id: 'renato', olhos: [[99, 110], [141, 111]], boca: [118, 165], testa: 0.045, largura: 0.082, baixo: 0.06, pelo: 0 },
     camisaLarga: true, pele: '#e2b39a', cabelo: '#9c958a', cabeloBarba: '#cbc4b8', cabeloBarba2: '#80776d', corSobr: '#9a8a70', rugas: true, camisa: PRETO, calca: PRETO, estilo: 'boneCurto', cobertura: P.noite, barba: true, tatuagem: true, tatuagemPerna: true, bermuda: true, escala: 0.93, estampa: 'Escombro', estampaTipo: 'gotico', sapato: P.noite, sola: P.papel, instrumento: 'guitarra', cor: P.neon_ciano, semente: 5, olhos: '#5b9cc4', labio: '#bf8576',
     rosto: { larg: 0.95, rostoComprido: 1, mandibula: 0.94, queixo: 0.94, nariz: 1.08, narizLarg: 0.96, macas: 0.95, labios: 0.9, olhoAberto: 0.72, olhoInc: -0.06, olheira: 0.5, rugas: 1, rubor: 0.3, vincos: 0.6, sobr: { esp: 0.8, cai: -0.4, arco: 0.6 }, barba: { esp: 0.013, comp: 0.055, ponta: 0.55, mescla: true, canto: [0.03, 1.63], costeleta: [0.09, 1.7], bigode: 1.15 } },
   },
   // Lucas Jota (das fotos de 2026): o maior, pesado e largo (não é peitoral de super-herói), barba escura cheia aparada, boné preto aba reta com emblema;
   // boné preto aba reta com emblema; braços e pernas tatuados, bermuda; microfone.
   vocal: {
+    // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
+    foto: { id: 'vocal', olhos: [[98, 111], [142, 110]], boca: [130, 147], testa: 0.04, largura: 0.088, baixo: 0.04 },
     camisaLarga: true, pele: '#dcab8c', cabelo: '#1d1512', cabeloBarba: '#2b211d', camisa: PRETO, calca: PRETO, estilo: 'bone', abaReta: true, abaBaixo: '#4a3b33', estampaBone: 'emblema', cobertura: P.noite, barba: true, gordura: 0.6, musculo: 0.45, largo: true, tatuagem: true, tatuagemPerna: true, bermuda: true, escala: 1.08, estampa: 'ESCOMBRO', estampaTipo: 'pequena', sapato: P.noite, sola: P.branco, instrumento: 'microfone', cor: P.vermelho, semente: 21, olhos: '#24160f', labio: '#b88070',
     rosto: { larg: 1.07, cranio: 1.03, mandibula: 1.06, queixo: 1.08, nariz: 0.98, narizLarg: 1.12, macas: 1.0, bochecha: 0.35, labios: 1.05, olhoAberto: 0.28, olhoInc: 0.02, olheira: 0.5, rubor: 0.2, sobr: { esp: 1.3, cai: 0.5, arco: 0.1 }, barba: { esp: 0.008, comp: 0.032, ponta: 0.2, largo: 0.006, canto: [0.031, 1.618], costeleta: [0.09, 1.66] } },
   },

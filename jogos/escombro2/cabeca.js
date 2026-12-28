@@ -20,12 +20,13 @@ const plano = (n, p, k) => {
   return r;
 };
 /** Cópia da primitiva inflada em t (barba e cabelo colados no rosto). */
-function inflar(p, t, extra) {
+function inflar(p, t, extra, manterDecal = false) {
   const q = { ...p, ...extra };
   if (p.t === 'e') { q.rx += t; q.ry += t; q.rz += t; }
   else if (p.t === 'c') { q.r1 += t; q.r2 += t; }
   else q.r += t;
-  delete q.decal; delete q.parte;
+  if (!manterDecal) delete q.decal;
+  delete q.parte;
   return q;
 }
 /** Escala uniforme em volta de um pivô. */
@@ -47,9 +48,10 @@ export const ROSTO = { x0: -0.115, x1: 0.115, y0: 1.52, y1: 1.82, tam: 256 };
 
 export function modeloCabeca(f) {
   const r = f.rosto ?? {};
+  const FT = !!f.foto; // rosto de foto: frente mais lisa, o detalhe vem da foto
   const W = r.larg ?? 1, MX = r.mandibula ?? 1, QX = r.queixo ?? 1, QZ = r.queixoFrente ?? 0;
   const NZ = r.nariz ?? 1, NL = r.narizLarg ?? 1, NY = r.narizCai ?? 0;
-  const MC = r.macas ?? 1, BO = r.bochecha ?? 0, LB = r.labios ?? 1, FO = r.focinho ?? (f.barba ? 1 : 0.8);
+  const MC = (r.macas ?? 1) * (FT ? 0.7 : 1), BO = r.bochecha ?? 0, LB = r.labios ?? 1, FO = r.focinho ?? (f.barba ? 1 : 0.8);
   const CR = r.cranio ?? 1, CY = r.alturaCranio ?? 1, CF = r.rostoComprido ?? 0;
   const HS = r.escala ?? 1;
   const LW = 1 + 0.16 * Math.min(0, BO); // rosto seco: metade de baixo mais estreita
@@ -58,7 +60,9 @@ export function modeloCabeca(f) {
   const decal = (x, y, z, reg) => {
     const a = ROSTO;
     const u = (Math.max(a.x0, Math.min(a.x1, x)) - a.x0) / (a.x1 - a.x0), w = (a.y1 - Math.max(a.y0, Math.min(a.y1, y))) / (a.y1 - a.y0);
-    return [u, w, z > 0.04 && (reg === 'pele' || reg === 'labio') ? 1 : 0];
+    // com rosto de foto, barba, bigode e sobrancelha também recebem a foto (0,96 = pelo, sem oclusão da pele)
+    const pelo = f.foto && (reg === 'barba' || reg === 'barba2' || reg === 'sobr');
+    return [u, w, z > 0.04 && (reg === 'pele' || reg === 'labio') ? 1 : z > 0.03 && pelo ? 0.96 : 0];
   };
   const dc = (parte, extra = {}) => ({ ...cab, decal, parte, ...extra });
   const OX = 0.032 * (r.olhosLarg ?? 1), OY = 1.704, OZ = 0.091, OR = 0.013;
@@ -81,7 +85,7 @@ export function modeloCabeca(f) {
   P.push(E(v(0, 1.742, -0.02), v(0.096 * W * CR, 0.114 * CY, 0.122), tatu, dc('cranio')));
   P.push(E(v(0, 1.705, -0.072), v(0.084 * W * CR, 0.088, 0.074), tatu, dc('occ')));
   P.push(E(v(0, 1.75, 0.032), v(0.079 * W, 0.08, 0.072), 'pele', dc('testa')));
-  P.push(C(v(-0.047, 1.727, 0.096), v(0.047, 1.727, 0.096), 0.0145 * (r.arco ?? 1), 0.0145 * (r.arco ?? 1), 'pele', dc('arco')));
+  P.push(C(v(-0.047, 1.727, 0.096), v(0.047, 1.727, 0.096), 0.0145 * (r.arco ?? 1) * (FT ? 0.75 : 1), 0.0145 * (r.arco ?? 1) * (FT ? 0.75 : 1), 'pele', dc('arco')));
   P.push(E(v(0, 1.668 - CF * 0.004, 0.04), v(0.073 * W * LW, 0.06 + CF * 0.006, 0.07), 'pele', dc('meio')));
   for (const s of [-1, 1]) {
     P.push(E(v(s * 0.06 * W, 1.69, 0.058), v(0.026 * MC, 0.017, 0.03), 'pele', dc('maca')));
@@ -111,8 +115,9 @@ export function modeloCabeca(f) {
   // nuca descendo até o pescoço
   P.push(C(v(0, 1.668, -0.068), v(0, 1.57, -0.042), 0.05, 0.048, 'pele', dc('nuca')));
   // órbitas e a fenda da boca
-  for (const s of [-1, 1]) face.tira.push(E(v(s * OX, OY + 0.001, 0.103), v(0.0192, 0.0134, 0.0148), null, { k: 0.007 }));
-  face.tira.push(C(v(-0.017, yB, 0.12 - (1 - FO) * 0.008), v(0.017, yB, 0.12 - (1 - FO) * 0.008), 0.0018, 0.0018, null, { k: 0.002 }));
+  // com rosto de foto a frente fica lisa: olho, boca e sobrancelha vêm da foto (órbita rasa, sem fenda na boca)
+  for (const s of [-1, 1]) face.tira.push(FT ? E(v(s * OX, OY + 0.002, 0.106), v(0.017, 0.0105, 0.007), null, { k: 0.009 }) : E(v(s * OX, OY + 0.001, 0.103), v(0.0192, 0.0134, 0.0148), null, { k: 0.007 }));
+  if (!FT) face.tira.push(C(v(-0.017, yB, 0.12 - (1 - FO) * 0.008), v(0.017, yB, 0.12 - (1 - FO) * 0.008), 0.0018, 0.0018, null, { k: 0.002 }));
 
   const grupos = [face];
 
@@ -123,9 +128,9 @@ export function modeloCabeca(f) {
   for (const s of [-1, 1]) {
     const pts = [[0.017, 1.721 - si * 0.004, 0.111], [0.028, 1.725 + sa * 0.002, 0.112], [0.04, 1.728 + sa * 0.003, 0.11], [0.052, 1.727 + sa * 0.001 + so * 0.003, 0.105], [0.061, 1.723 - sa * 0.002 + so * 0.004, 0.098]];
     const esp = [1.1, 1.05, 1, 0.82, 0.58];
-    pts.forEach((q, i) => sob.prims.push(E(v(s * q[0], q[1], q[2] - 0.0035), v(0.0075, 0.0027 * se * esp[i], 0.0042), 'sobr', { ...cab, prio: 0.003 })));
+    pts.forEach((q, i) => sob.prims.push(E(v(s * q[0], q[1], q[2] - 0.0035), v(0.0075, 0.0027 * se * esp[i], 0.0042), 'sobr', { ...cab, prio: 0.003, ...(f.foto ? { decal } : {}) })));
   }
-  grupos.push(sob);
+  if (!FT) grupos.push(sob);
 
   // ── barba e bigode ──
   if (f.barba) {
@@ -143,22 +148,24 @@ export function modeloCabeca(f) {
     const bd = { ...cab, ...fz, prio: 0.004, rampa: [linha, atras] };
     const g = { k: 0.012, junta: 0.005, prims: [], tira: [] };
     const esp = { bochecha: 0.62, ramo: 0.7, corpo: 0.95, massa: 1, queixo: 1.15, boca: 0.85 };
-    for (const p of P) if (esp[p.parte]) g.prims.push(inflar(p, t * esp[p.parte], { reg, ...bd }));
+    for (const p of P) if (esp[p.parte]) g.prims.push(inflar(p, t * esp[p.parte], { reg, ...bd }, !!f.foto));
     // barba descendo do queixo (comprimento)
     if (len > 0) {
       const ponta = b.ponta ?? 0.5;
-      g.prims.push(E(v(0, yQ - len * 0.42, 0.082 + QZ - len * 0.22), v(0.034 + t * 0.6 + (b.largo ?? 0), 0.018 + len * 0.5, 0.024 + t * 0.4), reg, { ...cab, ...fz, prio: 0.004 }));
-      g.prims.push(C(v(0, yQ - len * 0.2, 0.088 + QZ), v(0, yQ - len * 1.02, 0.076 + QZ - len * 0.35), 0.028, 0.028 * (1 - ponta) + 0.006, reg, { ...cab, ...fz, prio: 0.004 }));
+      const dF = f.foto ? { decal } : {};
+      g.prims.push(E(v(0, yQ - len * 0.42, 0.082 + QZ - len * 0.22), v(0.034 + t * 0.6 + (b.largo ?? 0), 0.018 + len * 0.5, 0.024 + t * 0.4), reg, { ...cab, ...fz, prio: 0.004, ...dF }));
+      g.prims.push(C(v(0, yQ - len * 0.2, 0.088 + QZ), v(0, yQ - len * 1.02, 0.076 + QZ - len * 0.35), 0.028, 0.028 * (1 - ponta) + 0.006, reg, { ...cab, ...fz, prio: 0.004, ...dF }));
     }
     // abre a boca (o lábio de baixo aparece)
-    g.tira.push(E(v(0, yB - 0.002, 0.12), v(0.0185, 0.0118, 0.02), null, { k: 0.005 }));
+    if (!FT) g.tira.push(E(v(0, yB - 0.002, 0.12), v(0.0185, 0.0118, 0.02), null, { k: 0.005 }));
     grupos.push(g);
     // bigode: cheio no lábio de cima, descendo nos cantos até a barba (ferradura)
     const bg = { k: 0.008, junta: 0.004, prims: [] };
     const bgE = b.bigode ?? 1;
     for (const s of [-1, 1]) {
-      bg.prims.push(C(v(s * 0.004, yB + 0.0168, 0.12), v(s * 0.024, yB + 0.006, 0.112), 0.0068 * bgE, 0.0056 * bgE, reg, { ...cab, ...fz, prio: 0.005 }));
-      bg.prims.push(C(v(s * 0.024, yB + 0.006, 0.112), v(s * 0.028, yB - 0.014, 0.103), 0.0056 * bgE, 0.0062 * bgE, reg, { ...cab, ...fz, prio: 0.005 }));
+      const dF = f.foto ? { decal } : {};
+      bg.prims.push(C(v(s * 0.004, yB + 0.0168, 0.12), v(s * 0.024, yB + 0.006, 0.112), 0.0068 * bgE, 0.0056 * bgE, reg, { ...cab, ...fz, prio: 0.005, ...dF }));
+      bg.prims.push(C(v(s * 0.024, yB + 0.006, 0.112), v(s * 0.028, yB - 0.014, 0.103), 0.0056 * bgE, 0.0062 * bgE, reg, { ...cab, ...fz, prio: 0.005, ...dF }));
     }
     grupos.push(bg);
   }
@@ -194,6 +201,7 @@ export function modeloCabeca(f) {
     olhos: [K(v(-OX, OY, OZ)), K(v(OX, OY, OZ))], OR: OR * HS,
     orelha: [K(v(-0.104 * W * CR, 1.656, -0.012)), K(v(0.104 * W * CR, 1.656, -0.012))],
     bone: K(v(0, 1.734, -0.02)), boneR: v(0.104 * W * CR * HS, 0.125 * CY * HS, 0.133 * HS),
+    boca: K(v(0, yB, 0.11)), queixo: K(v(0, yQ, 0.09)), testa: K(v(0, 1.79, 0.08)),
     HS, PV,
   };
   const top = PV[1] + (1.9 - PV[1]) * HS;

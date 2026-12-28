@@ -427,7 +427,7 @@ function hud(dt) {
 const debug = painelDebug(() => J.jog ? `estado: ${J.jog.estado} ${J.jog.golpe ?? ''}\npos: ${J.jog.x.toFixed(2)} ${J.jog.z.toFixed(2)}\nvida: ${J.jog.vida} mosh: ${J.jog.mosh}\ninimigos: ${J.inimigos.length} arena: ${J.arena}` : '');
 let antes = performance.now(), relogio = 0;
 function quadro(agora, dtForcado) {
-  const dt = dtForcado ?? Math.min(0.05, (agora - antes) / 1000);
+  const dt = dtForcado ?? Math.max(0, Math.min(0.05, (agora - antes) / 1000)); // carimbo do rAF pode vir antes do último quadro
   antes = agora;
   relogio += dt;
   lerEntrada();

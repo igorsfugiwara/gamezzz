@@ -335,7 +335,7 @@ export function atributos(modelo, malha) {
     const dA = dn[a]?.decal ? dn[a].decal(x, y, z, REGIOES[a]) : null;
     const dB = b >= 0 && dn[b]?.decal ? dn[b].decal(x, y, z, REGIOES[b]) : null;
     const fA = dA ? dA[2] : 0, fB = dB ? dB[2] : (b >= 0 ? 0 : fA);
-    flag[q * 2] = a === lo ? fA : fB; flag[q * 2 + 1] = a === lo ? fB : fA;
+    flag[q * 2] = (a === lo ? fA : fB) > 0 ? 1 : 0; flag[q * 2 + 1] = (a === lo ? fB : fA) > 0 ? 1 : 0; // Uint8: 0,96 (pelo) também vale
     const u = fA ? dA : fB ? dB : dA ?? dB;
     uv[q * 2] = u ? u[0] : 0; uv[q * 2 + 1] = u ? u[1] : 0; dec[q] = Math.max(fA, fB);
     // mapeamento cilíndrico (braço, perna): guarda o U deslocado de meia volta para tapar a costura
