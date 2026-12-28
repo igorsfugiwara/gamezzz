@@ -89,10 +89,12 @@ export function matToon(cor, o = {}) {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float decal;\nattribute vec4 cor2;\nattribute float marg;\nattribute vec3 cil;\nvarying float vDecal;\nvarying vec4 vCor2;\nvarying float vMarg;\nvarying vec3 vCil;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDecal = decal; vCor2 = cor2; vMarg = marg; vCil = cil;');
       if (o.decal === 'foto') { sh.uniforms.uPele = { value: new THREE.Color(o.pele ?? '#c98a5a') }; sh.uniforms.uFotoPelo = { value: o.fotoPelo ?? 1 }; }
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (o.decal === 'foto' ? 'uniform vec3 uPele;\nuniform float uFotoPelo;\n' : '') + 'varying float vDecal;\nvarying vec4 vCor2;\nvarying float vMarg;\nvarying vec3 vCil;')
+      if (o.relevo) sh.uniforms.uRelevo = { value: o.relevo };
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (o.decal === 'foto' ? 'uniform vec3 uPele;\nuniform float uFotoPelo;\n' : '') + (o.relevo ? 'uniform sampler2D uRelevo;\n' : '') + 'varying float vDecal;\nvarying vec4 vCor2;\nvarying float vMarg;\nvarying vec3 vCil;')
         .replace('#include <map_fragment>', '')
         .replace('#include <color_fragment>', `vec4 cR = vMarg >= 0.0 ? vColor : vCor2;
           vec3 corV = cR.rgb;
+          float hRosto = 0.0, brilhoRosto = 0.0;
           #ifdef USE_MAP
             vec2 uvD = vMapUv;
             // mapeamento cilíndrico: no triângulo que cruza a costura, usa o U deslocado de meia volta
@@ -100,12 +102,17 @@ export function matToon(cor, o = {}) {
             vec4 tx = texture2D(map, uvD);
             ${o.decal === 'foto'
               ? `float kAO = clamp(dot(corV, vec3(1.0)) / max(dot(uPele, vec3(1.0)), 1e-3), 0.45, 1.05);
-                 float ehPele = step(0.98, vDecal);
+                 float ehPele = step(${o.relevo ? '0.02' : '0.98'}, vDecal); // pintado: vale até a borda (a base é a própria pele)
                  kAO = mix(1.0, kAO, 0.7 * ehPele); // pelo (0,96) não tem a oclusão da pele
                  // no pelo a foto só entra onde ela é escura (fio de barba), senão a pele da foto vaza para a barba esculpida
                  float lumF = dot(tx.rgb, vec3(0.299, 0.587, 0.114));
                  float kPelo = mix(uFotoPelo * smoothstep(0.34, 0.2, lumF), 1.0, ehPele);
-                 corV = mix(corV, tx.rgb * kAO, tx.a * kPelo * smoothstep(0.3, 0.9, vDecal) * step(0.5, cR.a));`
+                 corV = mix(corV, tx.rgb * kAO, tx.a * kPelo * ${o.relevo ? 'ehPele' : 'smoothstep(0.3, 0.9, vDecal)'} * step(0.5, cR.a));
+                 ${o.relevo ? `// rosto pintado: R = altura (vinco, poro, ruga), G = brilho da pele (testa, nariz, maçã, lábio)
+                 vec4 rl = texture2D(uRelevo, uvD);
+                 float mR = ehPele * step(0.5, cR.a);
+                 hRosto = (rl.r - 0.5) * 0.0016 * mR;
+                 brilhoRosto = rl.g * mR;` : ''}`
               : o.decal === 'mult' ? 'corV *= mix(vec3(1.0), tx.rgb, smoothstep(0.3, 0.9, vDecal) * step(0.5, cR.a));' : 'if (cR.a > 0.5 && vDecal > 0.985) corV = tx.rgb;'}
           #endif
           diffuseColor.rgb *= corV;`);
@@ -115,6 +122,7 @@ export function matToon(cor, o = {}) {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTec = tecido; vRest = position;');
       sh.fragmentShader = 'varying float vTec;\nvarying vec3 vRest;\n' + sh.fragmentShader
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          float kRim = 1.0;
           // altura do relevo (em metros), na posição de repouso: não escorrega quando o boneco anda
           float hRel = 0.0, mTec = step(0.5, vTec) * (1.0 - step(1.5, vTec)), mPelo = step(1.5, vTec);
           {
@@ -126,11 +134,14 @@ export function matToon(cor, o = {}) {
             float trama = sin(q.x * 900.0 + q.y * 600.0) * sin(q.y * 850.0 - q.z * 700.0);
             // pelo: fios na direção de cima para baixo, quebrados
             float fio = sin(q.x * 1300.0 + sin(q.y * 90.0) * 3.0 + q.z * 900.0) * 0.6 + sin(q.z * 1700.0 - q.x * 500.0) * 0.4;
-            hRel = mTec * (dobra * 0.0035 + trama * 0.00018) + mPelo * fio * 0.0005;
+            hRel = mTec * (dobra * 0.0035 + trama * 0.00018) + mPelo * fio * 0.0009;
+            ${o.relevo ? 'hRel += hRosto; roughnessFactor = mix(roughnessFactor, 0.3, brilhoRosto);' : ''}
             // fundo da dobra escurece (o vinco recebe menos luz)
             diffuseColor.rgb *= 1.0 - mTec * 0.34 * smoothstep(0.1, 1.0, -dobra);
             diffuseColor.rgb *= 1.0 + mTec * 0.1 * smoothstep(0.4, 1.0, dobra); // topo da dobra pega luz
-            diffuseColor.rgb *= 1.0 - mPelo * 0.18 * (0.5 + 0.5 * fio);
+            diffuseColor.rgb *= 1.0 - mPelo * 0.3 * (0.5 + 0.5 * fio);
+            roughnessFactor = mix(roughnessFactor, 0.5, mPelo * 0.6); // pelo tem brilho de fio
+            kRim *= 1.0 - 0.75 * mPelo;
             roughnessFactor = mix(roughnessFactor, 0.95, mTec);
           }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -150,12 +161,13 @@ export function matToon(cor, o = {}) {
         if (uSome > 0.0) { float hh = fract(sin(dot(floor(vWPos.xz*40.0), vec2(12.9898,78.233)))*43758.5453); if (hh < uSome) discard; }`)
       .replace('#include <opaque_fragment>', `
         float fr = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+        ${o.liso && o.tecido ? '' : 'float kRim = 1.0;'}
         outgoingLight += diffuseColor.rgb * ${o.liso ? '0.05' : '0.07'};
-        outgoingLight += uRimCol * smoothstep(0.66, 0.96, fr) * uRim * 0.75 * (0.45 + 0.55 * max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b));
+        outgoingLight += uRimCol * smoothstep(0.66, 0.96, fr) * uRim * kRim * 0.75 * (0.45 + 0.55 * max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b));
         outgoingLight = mix(outgoingLight, vec3(1.6, 1.45, 1.3), uFlash);
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => (o.decal === 'foto' ? 'toonSFDecalF' : o.decal === 'mult' ? 'toonSFDecalM' : o.decal ? 'toonSFDecal' : 'toonSF') + (o.rosto ? 'R' : '') + (o.liso ? 'L' : '') + (o.liso && o.tecido ? 'T' : '');
+  m.customProgramCacheKey = () => (o.relevo ? 'P' : '') + (o.decal === 'foto' ? 'toonSFDecalF' : o.decal === 'mult' ? 'toonSFDecalM' : o.decal ? 'toonSFDecal' : 'toonSF') + (o.rosto ? 'R' : '') + (o.liso ? 'L' : '') + (o.liso && o.tecido ? 'T' : '');
   return m;
 }
 
@@ -622,6 +634,257 @@ function pintarRosto(f, info) {
   return t;
 }
 
+/**
+ * Rosto pintado em alta (1024), no jeito dos lutadores de PS2: a cor já vem
+ * com a luz "assada" (órbita funda, sombra embaixo do arco e da maçã, vinco
+ * nariz-boca, brilho na testa, no nariz e na maçã), sobrancelha fio a fio,
+ * lábio com arco de cupido, barba rala nas bordas. Junto vai um mapa de relevo
+ * (R = altura dos vincos, rugas e poros; G = brilho da pele).
+ * Coordenadas em metros no espaço da cabeça sem escala (a escala HS entra aqui).
+ */
+function pintarRostoLuta(f, info) {
+  const T = 1024;
+  const c = tela(T, T), g = c.getContext('2d');
+  const ch = tela(T, T), h = ch.getContext('2d'); // altura
+  const cb = tela(T, T), b = cb.getContext('2d'); // brilho
+  const k = info.HS, pv = info.PV, m = info.med, ro = f.rosto ?? {};
+  const X = (x) => ((pv[0] + (x - pv[0]) * k - ROSTO.x0) / (ROSTO.x1 - ROSTO.x0)) * T;
+  const Y = (y) => ((ROSTO.y1 - (pv[1] + (y - pv[1]) * k)) / (ROSTO.y1 - ROSTO.y0)) * T;
+  const SX = (d) => (d * k * T) / (ROSTO.x1 - ROSTO.x0), SY = (d) => (d * k * T) / (ROSTO.y1 - ROSTO.y0);
+  const hex = (s) => { const n = parseInt(s.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+  const rgba = (q, a) => `rgba(${q[0] | 0},${q[1] | 0},${q[2] | 0},${a})`;
+  const pele = hex(f.pele ?? '#c98a5a');
+  const lumP = (pele[0] * 0.3 + pele[1] * 0.59 + pele[2] * 0.11) / 255;
+  // sombra quente (multiplica): mais funda em pele clara, para o contraste do PS2 aparecer
+  const SOMBRA = [168, 118, 112], VINCO = [120, 70, 66], LUZ = [255, 236, 220];
+  const pelo = hex(f.corSobr ?? f.cabelo ?? '#1d1512');
+  const barbaC = hex(f.cabeloBarba ?? f.cabelo ?? '#1d1512');
+  const labio = hex(f.labio ?? '#b07060');
+  const rnd = semeado((f.semente ?? 7) * 13 + 5);
+  const { OX, OY, yB, yN, yQ, W, NL, SB } = m;
+  const LB = ro.labios ?? 1, BO = ro.bochecha ?? 0, VC = ro.vincos ?? 0;
+
+  const mancha = (ctx, x, y, rx, ry, cor, a, modo = 'source-over', rot = 0, nucleo = 0) => {
+    ctx.save();
+    ctx.globalCompositeOperation = modo;
+    ctx.translate(X(x), Y(y)); ctx.rotate(rot); ctx.scale(SX(rx), SY(ry));
+    const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gr.addColorStop(0, rgba(cor, a)); gr.addColorStop(nucleo, rgba(cor, a)); gr.addColorStop(1, rgba(cor, 0));
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  };
+  // traço por pontos (x, y) com controle quadrático; larg em metros
+  const traco = (ctx, pts, cor, a, larg, modo = 'source-over', borra = 0) => {
+    ctx.save();
+    ctx.globalCompositeOperation = modo;
+    if (borra) ctx.filter = `blur(${borra}px)`;
+    ctx.strokeStyle = rgba(cor, a); ctx.lineWidth = SX(larg); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(X(pts[0][0]), Y(pts[0][1]));
+    for (let i = 1; i + 1 < pts.length; i += 2) ctx.quadraticCurveTo(X(pts[i][0]), Y(pts[i][1]), X(pts[i + 1][0]), Y(pts[i + 1][1]));
+    ctx.stroke();
+    ctx.restore();
+  };
+  const dosLados = (fn) => { fn(-1); fn(1); };
+
+  // ── base: pele lisa (a borda do decalque some porque a base é a pele da ficha) ──
+  g.fillStyle = rgba(pele, 1); g.fillRect(0, 0, T, T);
+  h.fillStyle = 'rgb(128,128,128)'; h.fillRect(0, 0, T, T);
+  b.fillStyle = '#000'; b.fillRect(0, 0, T, T);
+  // variação leve de tom: testa mais clara, bochecha mais vermelha, mandíbula mais escura
+  mancha(g, 0, 1.76, 0.07, 0.04, LUZ, 0.14, 'soft-light');
+  dosLados((s) => mancha(g, s * 0.052, 1.662, 0.03, 0.025, [210, 110, 100], 0.12 + (ro.rubor ?? 0) * 0.35, 'multiply'));
+  mancha(g, 0, yQ - 0.005, 0.09, 0.03, SOMBRA, 0.4, 'multiply');
+  dosLados((s) => mancha(g, s * 0.08, 1.73, 0.022, 0.04, SOMBRA, 0.45, 'multiply'));
+  // plano lateral do rosto: da maçã para trás escurece (o rosto "vira" ali)
+  dosLados((s) => mancha(g, s * 0.1, 1.66, 0.035, 0.07, SOMBRA, 0.4, 'multiply', 0, 0.2));
+  dosLados((s) => mancha(g, s * 0.064, 1.61, 0.02, 0.03, SOMBRA, 0.35, 'multiply', s * 0.5));
+
+  // ── olhos: órbita funda, canto interno, dobra da pálpebra, olheira ──
+  dosLados((s) => {
+    mancha(g, s * OX, OY + 0.004, 0.026, 0.018, SOMBRA, 0.7, 'multiply', 0, 0.25);
+    mancha(g, s * OX, OY + 0.012, 0.024, 0.008, VINCO, 0.35, 'multiply'); // sombra do arco caindo no olho
+    mancha(g, s * 0.017, OY + 0.002, 0.007, 0.011, VINCO, 0.45, 'multiply');
+    const ex = s * OX;
+    traco(g, [[ex - s * 0.016, OY + 0.006], [ex, OY + 0.0115], [ex + s * 0.017, OY + 0.0065]], VINCO, 0.55, 0.0011, 'multiply', 1.5);
+    traco(h, [[ex - s * 0.016, OY + 0.006], [ex, OY + 0.0115], [ex + s * 0.017, OY + 0.0065]], [40, 40, 40], 0.9, 0.0012, 'source-over', 1.5);
+    traco(g, [[ex - s * 0.012, OY - 0.0105], [ex + s * 0.002, OY - 0.0135], [ex + s * 0.015, OY - 0.0095]], VINCO, 0.22 + (ro.olheira ?? 0) * 0.25, 0.0012, 'multiply', 2);
+    traco(h, [[ex - s * 0.012, OY - 0.0105], [ex + s * 0.002, OY - 0.0135], [ex + s * 0.015, OY - 0.0095]], [70, 70, 70], 0.7, 0.0012, 'source-over', 2);
+    // pálpebra de baixo pega um pouco de luz
+    mancha(g, ex + s * 0.002, OY - 0.016, 0.014, 0.004, LUZ, 0.1, 'screen');
+  });
+
+  // ── sobrancelha fio a fio sobre o arco ──
+  const sb = ro.sobr ?? {};
+  const se = sb.esp ?? 1, si = sb.cai ?? 0, sa = sb.arco ?? 0, so = sb.sobe ?? 0;
+  dosLados((s) => {
+    const p0 = [0.0145, 1.7215 - si * 0.004], p1 = [0.04, 1.7305 + sa * 0.003], p2 = [0.064, 1.7235 - sa * 0.002 + so * 0.004];
+    const em = (t) => [(1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1]];
+    // sombra do volume da sobrancelha (o pelo escurece a pele embaixo)
+    for (let i = 0; i <= 14; i++) { const t = i / 14, [x, y] = em(t); mancha(g, s * x, y + 0.0005, 0.0062, 0.0048 * se * (1.15 - t * 0.6), pelo, 0.4, 'multiply', 0, 0.3); }
+    const n = Math.round(520 * se);
+    g.save(); g.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const t = Math.pow(rnd(), 0.85), [x, y] = em(t);
+      const larg = (0.0075 - t * 0.0042) * se;
+      const off = (rnd() - 0.42) * larg;
+      const ang = (t < 0.22 ? 1.15 - t * 2.2 : 0.42 - t * 0.38) + (rnd() - 0.5) * 0.35; // começo em pé, ponta deitada
+      const L = 0.0032 + rnd() * 0.0028;
+      const x0 = s * x, y0 = y + off;
+      const x1 = x0 + s * Math.cos(ang) * L, y1 = y0 + Math.sin(ang) * L * 0.75;
+      g.strokeStyle = rgba(pelo.map((v) => v * (0.6 + rnd() * 0.5)), 0.6 + rnd() * 0.4);
+      g.lineWidth = SX(0.00045 + rnd() * 0.00025);
+      g.beginPath(); g.moveTo(X(x0), Y(y0)); g.lineTo(X(x1), Y(y1)); g.stroke();
+      h.strokeStyle = 'rgba(200,200,200,.5)'; h.lineWidth = SX(0.0004);
+      h.beginPath(); h.moveTo(X(x0), Y(y0)); h.lineTo(X(x1), Y(y1)); h.stroke();
+    }
+    g.restore();
+    // luz em cima do arco (o osso salta)
+    mancha(g, s * 0.036, 1.741, 0.02, 0.006, LUZ, 0.16, 'screen');
+  });
+
+  // ── nariz: laterais na sombra, dorso e ponta na luz, asa marcada, narinas ──
+  const yDor = (1.716 + yN) / 2;
+  dosLados((s) => {
+    mancha(g, s * 0.0118 * NL, yDor + 0.004, 0.0058, 0.028, SOMBRA, 0.5, 'multiply');
+    traco(g, [[s * 0.02 * NL, yN + 0.002], [s * 0.0215 * NL, yN - 0.006], [s * 0.014 * NL, yN - 0.0095]], VINCO, 0.35, 0.001, 'multiply', 2);
+    traco(h, [[s * 0.0215 * NL, yN + 0.004], [s * 0.0225 * NL, yN - 0.006], [s * 0.012 * NL, yN - 0.0098]], [30, 30, 30], 0.9, 0.0012, 'source-over', 1.5);
+    g.save(); g.fillStyle = rgba([45, 18, 18], 0.88);
+    g.translate(X(s * 0.0083 * NL), Y(yN - 0.0098)); g.rotate(-s * 0.35); g.scale(SX(0.0036 * NL), SY(0.0019));
+    g.beginPath(); g.arc(0, 0, 1, 0, Math.PI * 2); g.fill(); g.restore();
+  });
+  mancha(g, 0, yDor + 0.006, 0.003, 0.024, LUZ, 0.26, 'screen');
+  mancha(g, 0, yN + 0.002, 0.0055, 0.0045, LUZ, 0.34, 'screen');
+  mancha(g, 0, yN - 0.0135, 0.014, 0.0038, VINCO, 0.45, 'multiply');
+
+  // ── maçã e bochecha: luz no osso, cava embaixo ──
+  dosLados((s) => {
+    mancha(g, s * 0.058 * W, 1.694, 0.022, 0.01, LUZ, 0.08, 'screen', -s * 0.25);
+    mancha(g, s * 0.056 * W, 1.652, 0.026, 0.016, SOMBRA, 0.1 + Math.max(0, 0.35 - BO) * 0.2, 'multiply', s * 0.3);
+  });
+
+  // ── vinco nariz-boca ──
+  dosLados((s) => {
+    const p = [[s * 0.021 * NL, yN - 0.002], [s * 0.031, yB + 0.004], [s * 0.029, yB - 0.006]];
+    traco(g, p, VINCO, 0.22 + VC * 0.25, 0.0014, 'multiply', 3);
+    traco(g, p.map(([x, y]) => [x + s * 0.003, y]), LUZ, 0.12, 0.0024, 'screen', 3);
+    traco(h, p, [40, 40, 40], 0.6 + VC * 0.3, 0.0016, 'source-over', 2.5);
+  });
+
+  // ── boca: arco de cupido, lábio de baixo cheio, linha e cantos ──
+  const sorr = (ro.sorriso ?? 0) * 0.003 - 0.0012; // padrão: canto levemente para baixo (cara fechada)
+  const cl = 0.019, cr = 0.019;
+  g.save();
+  g.fillStyle = rgba(labio, 0.82);
+  g.beginPath();
+  g.moveTo(X(-cl), Y(yB + sorr));
+  g.quadraticCurveTo(X(-0.012), Y(yB + 0.0064 * LB), X(-0.0052), Y(yB + 0.0084 * LB));
+  g.quadraticCurveTo(X(0), Y(yB + 0.0066 * LB), X(0.0052), Y(yB + 0.0084 * LB));
+  g.quadraticCurveTo(X(0.012), Y(yB + 0.0064 * LB), X(cr), Y(yB + sorr));
+  g.quadraticCurveTo(X(0.01), Y(yB - 0.0108 * LB), X(0), Y(yB - 0.0108 * LB));
+  g.quadraticCurveTo(X(-0.01), Y(yB - 0.0108 * LB), X(-cl), Y(yB + sorr));
+  g.fill();
+  g.restore();
+  mancha(g, 0, yB + 0.004, 0.017, 0.0045, VINCO, 0.3, 'multiply');   // lábio de cima mais escuro (vira para baixo)
+  mancha(g, 0, yB - 0.0055, 0.011, 0.0035, LUZ, 0.26, 'screen');      // brilho do lábio de baixo
+  traco(g, [[-cl - 0.001, yB + sorr - 0.0004], [0, yB - 0.0006], [cr + 0.001, yB + sorr - 0.0004]], [50, 18, 20], 0.85, 0.0009, 'source-over', 0.8);
+  traco(h, [[-cl, yB + sorr], [0, yB - 0.0006], [cr, yB + sorr]], [20, 20, 20], 1, 0.0012, 'source-over', 1);
+  dosLados((s) => mancha(g, s * (cl + 0.0015), yB + sorr - 0.001, 0.003, 0.003, VINCO, 0.5, 'multiply'));
+  // filtro (sulco do lábio de cima) e sombra embaixo do lábio de baixo
+  dosLados((s) => traco(g, [[s * 0.0038, yN - 0.012], [s * 0.0044, (yN + yB) / 2], [s * 0.0054, yB + 0.0078 * LB]], VINCO, 0.18, 0.0009, 'multiply', 1.5));
+  mancha(g, 0, (yN + yB) / 2 - 0.002, 0.003, 0.006, LUZ, 0.1, 'screen');
+  mancha(g, 0, yB - 0.0148 * LB, 0.013, 0.0036, VINCO, 0.4, 'multiply');
+  // fiozinhos verticais no lábio (relevo)
+  for (let i = 0; i < 40; i++) { const x = (rnd() - 0.5) * 0.032, y = yB + (rnd() < 0.5 ? 1 : -1) * (0.002 + rnd() * 0.005); traco(h, [[x, y + 0.0015], [x, y], [x + 0.0003, y - 0.0015]], [100, 100, 100], 0.5, 0.0003); }
+
+  // ── queixo e testa ──
+  mancha(g, 0, yQ + 0.006, 0.012, 0.008, LUZ, 0.16, 'screen');
+  mancha(g, 0, 1.762, 0.032, 0.02, LUZ, 0.18, 'screen');
+  if (ro.rugas) {
+    // testa: vincos curtos, tortos e quebrados (nada de risco de régua)
+    for (let i = 0; i < 3; i++) {
+      const y = 1.757 + i * 0.0105;
+      for (let n = 0; n < 4; n++) {
+        const x0 = -0.04 + n * 0.02 + (rnd() - 0.5) * 0.006, x1 = x0 + 0.012 + rnd() * 0.008;
+        const ym = y + 0.0025 - Math.abs((x0 + x1) / 2) * 0.05 + (rnd() - 0.5) * 0.0015;
+        const p = [[x0, y + (rnd() - 0.5) * 0.001 - Math.abs(x0) * 0.05], [(x0 + x1) / 2, ym], [x1, y + (rnd() - 0.5) * 0.001 - Math.abs(x1) * 0.05]];
+        const a = (0.08 + rnd() * 0.1) * ro.rugas;
+        traco(g, p, VINCO, a, 0.0008, 'multiply', 2);
+        traco(h, p, [95, 95, 95], 0.5 * ro.rugas, 0.0008, 'source-over', 2);
+      }
+    }
+    dosLados((s) => { for (let i = -1; i <= 1; i++) { const p = [[s * 0.053, OY + i * 0.003], [s * 0.056, OY + i * 0.0042], [s * 0.059, OY + i * 0.0058]]; traco(g, p, VINCO, 0.14 * ro.rugas, 0.0006, 'multiply', 1.2); traco(h, p, [70, 70, 70], 0.7, 0.0007, 'source-over', 1.2); } });
+  }
+
+  // ── barba rala: sombra azulada + pontos de pelo; com barba esculpida, só a borda (some a quina dura) ──
+  const pontoPelo = (x, y, a) => {
+    g.fillStyle = rgba(barbaC, a);
+    const ang = rnd() * 0.6 - 0.3 - Math.PI / 2;
+    const L = 0.0006 + rnd() * 0.0006;
+    g.beginPath(); g.moveTo(X(x), Y(y)); g.lineTo(X(x + Math.cos(ang) * L), Y(y + Math.sin(ang) * L));
+    g.strokeStyle = rgba(barbaC, a); g.lineWidth = SX(0.00035); g.stroke();
+  };
+  const naBoca = (x, y) => Math.abs(x) < 0.021 && y < yB + 0.009 && y > yB - 0.012;
+  if (ro.sombraBarba) {
+    const sbA = ro.sombraBarba;
+    mancha(g, 0, (yB + yQ) / 2, 0.075, 0.045, [150, 150, 165], 0.32 * sbA, 'multiply', 0, 0.4);
+    mancha(g, 0, yB + 0.012, 0.022, 0.006, [150, 150, 165], 0.3 * sbA, 'multiply');
+    g.save(); g.lineCap = 'round';
+    for (let i = 0; i < 9000 * sbA; i++) {
+      const x = (rnd() - 0.5) * 0.17, y = yQ - 0.03 + rnd() * (yN - 0.012 - yQ + 0.03);
+      if (naBoca(x, y)) continue;
+      const linha = 1.615 + Math.abs(x) * 0.62; // não sobe na maçã
+      if (y > linha && Math.abs(x) > 0.024) continue;
+      pontoPelo(x, y, 0.12 + rnd() * 0.2 * sbA);
+    }
+    g.restore();
+  }
+  if (f.barba) {
+    const bd = ro.barba ?? {};
+    const [x0, y0] = bd.canto ?? [0.03, 1.624], [x1, y1] = bd.costeleta ?? [0.092, 1.69];
+    g.save(); g.lineCap = 'round';
+    for (let i = 0; i < 7000; i++) {
+      const ax = x0 + rnd() * (x1 - x0 + 0.006), yl = y0 + ((ax - x0) / (x1 - x0)) * (y1 - y0);
+      const d = Math.pow(rnd(), 1.6) * 0.012;
+      const s = rnd() < 0.5 ? -1 : 1;
+      pontoPelo(s * ax, yl + d, 0.35 * (1 - d / 0.012) + 0.05);
+    }
+    // bigode: sombra no lábio de cima, entre o nariz e o pelo esculpido
+    mancha(g, 0, yB + 0.012, 0.024, 0.006, barbaC, 0.35, 'multiply');
+    g.restore();
+  }
+
+  // ── poros e manchinhas ──
+  for (let i = 0; i < 14000; i++) {
+    const x = (rnd() - 0.5) * 0.2, y = 1.55 + rnd() * 0.25;
+    const v = 100 + rnd() * 56;
+    h.fillStyle = `rgba(${v | 0},${v | 0},${v | 0},.5)`;
+    h.fillRect(X(x), Y(y), 1.6, 1.6);
+    if (i % 3 === 0) { g.fillStyle = rnd() < 0.5 ? rgba(VINCO, 0.05) : rgba(LUZ, 0.05); g.fillRect(X(x), Y(y), 2, 2); }
+  }
+  if (lumP > 0.62) for (let i = 0; i < 70; i++) { const x = (rnd() - 0.5) * 0.12, y = 1.64 + rnd() * 0.1; mancha(g, x, y, 0.0012, 0.0012, [150, 90, 70], 0.25, 'multiply'); } // sardinha em pele clara
+
+  // ── brilho (oleosidade do PS2): testa, dorso e ponta do nariz, maçã, lábio de baixo, queixo ──
+  const B = [255, 255, 255];
+  mancha(b, 0, 1.765, 0.03, 0.018, B, 0.55);
+  mancha(b, 0, yDor + 0.004, 0.0045, 0.026, B, 0.75);
+  mancha(b, 0, yN + 0.002, 0.007, 0.006, B, 0.9);
+  dosLados((s) => mancha(b, s * 0.058 * W, 1.692, 0.018, 0.009, B, 0.2));
+  mancha(b, 0, yB - 0.005, 0.013, 0.004, B, 0.75);
+  mancha(b, 0, yB + 0.005, 0.013, 0.003, B, 0.35);
+  mancha(b, 0, yQ + 0.006, 0.011, 0.007, B, 0.35);
+
+  // junta altura (R) e brilho (G)
+  const dh = h.getImageData(0, 0, T, T), db = b.getImageData(0, 0, T, T);
+  for (let i = 0; i < dh.data.length; i += 4) { dh.data[i + 1] = db.data[i]; dh.data[i + 2] = 0; dh.data[i + 3] = 255; }
+  h.putImageData(dh, 0, 0);
+
+  const cor = new THREE.CanvasTexture(c);
+  cor.colorSpace = THREE.SRGBColorSpace; cor.flipY = false; cor.anisotropy = 8;
+  const relevo = new THREE.CanvasTexture(ch);
+  relevo.flipY = false; relevo.anisotropy = 8;
+  return { cor, relevo };
+}
+
 function pintarBone(semente) {
   const c = tela(128, 64), g = c.getContext('2d');
   const cores = [P.neon_rosa, P.amarelo, P.ceu, P.neon_verde, P.laranja, P.neon_roxo];
@@ -768,8 +1031,17 @@ const cacheOlho = new Map();
 function texturaOlho(iris) {
   if (cacheOlho.has(iris)) return cacheOlho.get(iris);
   const c = tela(256, 128), g = c.getContext('2d');
-  g.fillStyle = '#d6cdc1'; g.fillRect(0, 0, 256, 128);
-  const cx = 64, cy = 64, R = 21;
+  g.fillStyle = REALISTA ? '#d2c6b9' : '#d6cdc1'; g.fillRect(0, 0, 256, 128);
+  const cx = 64, cy = 64, R = REALISTA ? 18.5 : 21;
+  if (REALISTA) {
+    // esclera: cantos rosados e escuros, sombra da pálpebra de cima (olho de verdade não é branco chapado)
+    const gc = g.createRadialGradient(cx, cy, 10, cx, cy, 64);
+    gc.addColorStop(0, 'rgba(0,0,0,0)'); gc.addColorStop(0.55, 'rgba(150,80,75,.18)'); gc.addColorStop(1, 'rgba(90,40,40,.5)');
+    g.fillStyle = gc; g.fillRect(0, 0, 256, 128);
+    const gs = g.createLinearGradient(0, 30, 0, 62);
+    gs.addColorStop(0, 'rgba(40,20,20,.55)'); gs.addColorStop(1, 'rgba(40,20,20,0)');
+    g.fillStyle = gs; g.fillRect(0, 0, 256, 64);
+  }
   const ci = new THREE.Color(iris);
   const esc = '#' + ci.clone().multiplyScalar(0.45).getHexString();
   const gr = g.createRadialGradient(cx, cy, 3, cx, cy, R);
@@ -777,15 +1049,22 @@ function texturaOlho(iris) {
   g.fillStyle = gr; g.beginPath(); g.ellipse(cx, cy, R, R, 0, 0, 7); g.fill();
   g.strokeStyle = 'rgba(10,6,8,.8)'; g.lineWidth = 2.5; g.stroke();
   g.fillStyle = '#0a0707'; g.beginPath(); g.ellipse(cx, cy, 8.5, 8.5, 0, 0, 7); g.fill();
-  g.fillStyle = 'rgba(255,255,255,.75)'; g.beginPath(); g.ellipse(cx - 6, cy - 7, 3, 3, 0, 0, 7); g.fill();
+  if (REALISTA) {
+    // fibras da íris e sombra da pálpebra por cima
+    for (let i = 0; i < 48; i++) { const t = (i / 48) * Math.PI * 2; g.strokeStyle = `rgba(${i % 2 ? '255,240,220' : '0,0,0'},.12)`; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + Math.cos(t) * 9, cy + Math.sin(t) * 9); g.lineTo(cx + Math.cos(t) * (R - 2), cy + Math.sin(t) * (R - 2)); g.stroke(); }
+    const gi = g.createLinearGradient(0, cy - R, 0, cy);
+    gi.addColorStop(0, 'rgba(0,0,0,.5)'); gi.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gi; g.beginPath(); g.ellipse(cx, cy, R, R, 0, 0, 7); g.fill();
+  }
+  g.fillStyle = REALISTA ? 'rgba(255,255,255,.6)' : 'rgba(255,255,255,.75)'; g.beginPath(); g.ellipse(cx - 6, cy - 7, REALISTA ? 2.2 : 3, REALISTA ? 2.2 : 3, 0, 0, 7); g.fill();
   const t = texturaDe(c);
   cacheOlho.set(iris, t);
   return t;
 }
 /** Pálpebra: pele com a linha dos cílios na borda (de cima: grossa; de baixo: fina). */
-function texturaPalpebra(pele, cima) {
+function texturaPalpebra(pele, cima, tom = 0.92) {
   const c = tela(4, 64), g = c.getContext('2d');
-  const p = new THREE.Color(pele).multiplyScalar(0.92);
+  const p = new THREE.Color(pele).multiplyScalar(tom);
   g.fillStyle = '#' + p.getHexString(); g.fillRect(0, 0, 4, 64);
   if (cima) {
     g.fillStyle = 'rgba(70,30,30,.35)'; g.fillRect(0, 26, 4, 3); // dobra
@@ -844,14 +1123,14 @@ export function aquecer(f) {
   geometriaDe(modeloDe(f).modelo, chaveDe(f), f.resolucao ?? 0.0155);
   if (f.rosto) geometriaDe(modeloCabeca(f).modelo, chaveCabeca(f), RES_CABECA);
 }
-const RES_CABECA = 0.0042;
+const RES_CABECA = 0.0036; // mais fina: a superfície do rosto fica lisa (sem calombo de grade)
 /** O que esculpir para um boneco (para o worker): corpo e, se tiver, cabeça. */
 export function tarefasDe(f) {
   const t = [{ chave: chaveDe(f), tipo: 'corpo', f, h: f.resolucao ?? 0.0155 }];
   if (f.rosto) t.push({ chave: chaveCabeca(f), tipo: 'cabeca', f, h: RES_CABECA });
   return t;
 }
-const chaveCabeca = (f) => 'cab|' + JSON.stringify([f.rosto, !!f.barba, !!f.cabelao, f.estilo, !!f.tatuagemCabeca, !!(REALISTA && f.foto)]);
+const chaveCabeca = (f) => 'cab|' + JSON.stringify([f.rosto, !!f.barba, !!f.cabelao, f.estilo, !!f.tatuagemCabeca, !!(REALISTA && f.foto), !!f.pintado]);
 
 // ─── Boneco esculpido + esqueleto ─────────────────────────
 
@@ -1012,7 +1291,8 @@ export class Boneco {
     geo.setAttribute('color', c1); geo.setAttribute('cor2', c2);
     if (REALISTA) geo.setAttribute('tecido', atributoTecido(base));
     const foto = REALISTA && f.foto && FOTOS_ROSTO[f.foto.id];
-    const mat = matToon('#ffffff', { map: foto ? pintarRostoFoto(f, info) : pintarRosto(f, info), vertexColors: true, decal: foto ? 'foto' : 'mult', pele: f.pele, fotoPelo: f.foto?.pelo ?? 1, rosto: true, rim: REALISTA ? 0.12 : 0.22, flash: this.flash, some: this.some, liso: REALISTA, tecido: REALISTA, aspereza: 0.62 });
+    const pint = !foto && f.pintado ? pintarRostoLuta(f, info) : null;
+    const mat = matToon('#ffffff', { map: foto ? pintarRostoFoto(f, info) : pint ? pint.cor : pintarRosto(f, info), relevo: pint?.relevo, vertexColors: true, decal: foto || pint ? 'foto' : 'mult', pele: f.pele, fotoPelo: pint ? 0 : f.foto?.pelo ?? 1, rosto: true, rim: pint ? 0.05 : REALISTA ? 0.12 : 0.22, flash: this.flash, some: this.some, liso: REALISTA, tecido: REALISTA, aspereza: pint ? 0.58 : 0.62 });
     this.mats.push(mat);
     const cabeca = new THREE.SkinnedMesh(geo, mat);
     cabeca.castShadow = true; cabeca.frustumCulled = false;
@@ -1036,9 +1316,9 @@ export class Boneco {
     // ── olhos: globo com íris pintada, pálpebra de cima e de baixo (cor da pele)
     const ro = f.rosto;
     const matOlho = mt('#ffffff', { map: texturaOlho(f.olhos ?? '#2b1a12'), rim: 0.04, rosto: true, aspereza: 0.22 });
-    const matSup = mt('#ffffff', { map: texturaPalpebra(f.pele ?? '#c98a5a', true), rim: 0.12, rosto: true, aspereza: 0.62 });
-    const matInf = mt('#ffffff', { map: texturaPalpebra(f.pele ?? '#c98a5a', false), rim: 0.12, rosto: true, aspereza: 0.62 });
-    const ab = ro.olhoAberto ?? 0.5, inc = ro.olhoInc ?? 0;
+    const matSup = mt('#ffffff', { map: texturaPalpebra(f.pele ?? '#c98a5a', true, f.pintado ? 0.54 : 0.92), rim: 0.12, rosto: true, aspereza: 0.62 });
+    const matInf = mt('#ffffff', { map: texturaPalpebra(f.pele ?? '#c98a5a', false, f.pintado ? 0.64 : 0.92), rim: 0.12, rosto: true, aspereza: 0.62 });
+    const ab = (ro.olhoAberto ?? 0.5) * (f.pintado ? 0.62 : 1), inc = ro.olhoInc ?? 0; // pintado: olho mais fechado, olhar duro
     const alfa = 0.42, eU = -0.1 + ab * 0.62;
     const supGeo = new THREE.SphereGeometry(1, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2 + alfa - eU);
     const alfaL = 0.3, eL = -0.42 - (ro.olhoBaixo ?? 0) * 0.15;
@@ -1301,7 +1581,7 @@ export const FICHAS = {
   renato: {
     // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
     foto: { id: 'renato', olhos: [[99, 110], [141, 111]], boca: [118, 165], testa: 0.045, largura: 0.082, baixo: 0.06, pelo: 0 },
-    camisaLarga: true, pele: '#e2b39a', cabelo: '#9c958a', cabeloBarba: '#cbc4b8', cabeloBarba2: '#80776d', corSobr: '#9a8a70', rugas: true, camisa: PRETO, calca: PRETO, estilo: 'boneCurto', cobertura: P.noite, barba: true, tatuagem: true, tatuagemPerna: true, bermuda: true, escala: 0.93, estampa: 'Escombro', estampaTipo: 'gotico', sapato: P.noite, sola: P.papel, instrumento: 'guitarra', cor: P.neon_ciano, semente: 5, olhos: '#5b9cc4', labio: '#bf8576',
+    camisaLarga: true, pele: '#e2b39a', cabelo: '#9c958a', cabeloBarba: '#c4bdb1', cabeloBarba2: '#9d958a', corSobr: '#9a8a70', rugas: true, camisa: PRETO, calca: PRETO, estilo: 'boneCurto', cobertura: P.noite, barba: true, tatuagem: true, tatuagemPerna: true, bermuda: true, escala: 0.93, estampa: 'Escombro', estampaTipo: 'gotico', sapato: P.noite, sola: P.papel, instrumento: 'guitarra', cor: P.neon_ciano, semente: 5, olhos: '#5b9cc4', labio: '#bf8576',
     rosto: { larg: 0.95, rostoComprido: 1, mandibula: 0.94, queixo: 0.94, nariz: 1.08, narizLarg: 0.96, macas: 0.95, labios: 0.9, olhoAberto: 0.72, olhoInc: -0.06, olheira: 0.5, rugas: 1, rubor: 0.3, vincos: 0.6, sobr: { esp: 0.8, cai: -0.4, arco: 0.6 }, barba: { esp: 0.013, comp: 0.055, ponta: 0.55, mescla: true, canto: [0.03, 1.63], costeleta: [0.09, 1.7], bigode: 1.15 } },
   },
   // Lucas Jota (das fotos de 2026): o maior, pesado e largo (não é peitoral de super-herói), barba escura cheia aparada, boné preto aba reta com emblema;
@@ -1323,6 +1603,14 @@ export const FICHAS = {
     rosto: { cranio: 1.03, alturaCranio: 0.93, larg: 0.95, rostoComprido: 0.4, mandibula: 1.0, queixo: 1.0, nariz: 1.02, narizLarg: 0.98, macas: 1.1, bochecha: -0.4, labios: 0.88, olhoAberto: 0.55, olhoInc: 0.02, olheira: 0.2, rugas: 0.3, rubor: 0.2, vincos: 0.25, sobr: { esp: 0.9, cai: 0.35, arco: 0.2 }, sombraBarba: 0.4 },
   },
 };
+
+// O rosto de foto (recorte pequeno da foto do sofá) borra de perto: fica atrás de ?rosto=foto.
+// O padrão é o rosto pintado em alta (planos marcados e textura pintada, como os lutadores do PS2).
+const ROSTO_FOTO = typeof location !== 'undefined' && new URLSearchParams(location.search).get('rosto') === 'foto';
+for (const f of Object.values(FICHAS)) {
+  if (!ROSTO_FOTO) delete f.foto;
+  if (REALISTA && f.rosto && !f.foto) f.pintado = true;
+}
 
 let sem = 1;
 const sorte = () => ((sem = (sem * 16807) % 2147483647) / 2147483647);
