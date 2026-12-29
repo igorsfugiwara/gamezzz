@@ -70,7 +70,7 @@ function mostrar(id) {
   if (id) { $('cartao').hidden = true; cartaoT = 0; }
   $('hud').hidden = !['jogo', 'pausa'].includes(modo);
   $('toque').hidden = !(modo === 'jogo' && (E.toque || toqueGrosso));
-  app.classList.toggle('toque', E.toque || toqueGrosso);
+  app.classList.toggle('tem-toque', E.toque || toqueGrosso); // não usar 'toque': é a classe da camada dos controles (pointer-events: none)
 }
 
 // ─── Vitrine (título e seleção): a banda na frente da Galeria ─────
@@ -420,7 +420,7 @@ function hud(dt) {
   if (cartaoT > 0) { cartaoT -= dt; if (cartaoT <= 0) $('cartao').hidden = true; }
   flashT -= dt; $('flash').style.opacity = flashT > 0 ? '0.35' : '0';
   $('toque').hidden = !(modo === 'jogo' && (E.toque || toqueGrosso));
-  app.classList.toggle('toque', E.toque || toqueGrosso);
+  app.classList.toggle('tem-toque', E.toque || toqueGrosso); // não usar 'toque': é a classe da camada dos controles (pointer-events: none)
 }
 
 // ─── Laço ─────────────────────────────────────────────────

@@ -69,7 +69,7 @@ export function ligarToque(zona, elBase, elPino, elBotoes) {
     E.toque = true;
     if (toque.id !== null) return;
     toque.id = e.pointerId; toque.ox = toque.x = e.clientX; toque.oy = toque.y = e.clientY;
-    zona.setPointerCapture?.(e.pointerId);
+    try { zona.setPointerCapture?.(e.pointerId); } catch { /* ponteiro já solto */ }
     base.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
     base.classList.add('ativo');
     e.preventDefault();

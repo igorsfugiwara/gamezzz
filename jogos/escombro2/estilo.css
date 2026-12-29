@@ -119,7 +119,7 @@ body { color: var(--papel); font-family: var(--ui); -webkit-user-select: none; u
 .hud__fala b { display: block; font: 400 14px var(--titulo); letter-spacing: 0.1em; color: var(--sangue); }
 .hud__teclas { position: absolute; left: 50%; bottom: calc(8px + var(--safe-b)); transform: translateX(-50%); font: 600 12px var(--ui); color: rgba(244, 241, 234, 0.6); white-space: nowrap; text-shadow: 0 1px 3px #000; }
 .hud__pausa { position: absolute; top: calc(10px + var(--safe-t)); right: calc(10px + var(--safe-r)); pointer-events: auto; width: 44px; height: 40px; font: 400 18px var(--titulo); color: var(--papel); background: rgba(13, 11, 20, 0.7); border: 2px solid rgba(244, 241, 234, 0.4); cursor: pointer; }
-.e2.toque .hud__teclas { display: none; }
+.e2.tem-toque .hud__teclas { display: none; }
 .e2.chefe-on .hud__teclas { display: none; }
 
 /* ── Toque ── */
