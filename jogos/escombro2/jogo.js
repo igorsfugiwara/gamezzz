@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { M, camCfg, tremer } from './motor.js';
-import { bonecoDaBanda, bonecoPolicial, papelao, matToon, matContorno, capsula, caixa, IX, aquecer, fichaPolicia, FICHAS, tarefasDe } from './boneco3d.js';
+import { bonecoDaBanda, bonecoPolicial, papelao, matToon, matContorno, capsula, caixa, IX, aquecer, fichaPolicia, FICHAS, tarefasDe, prepararMalhas } from './boneco3d.js';
 import { esculpirEmParalelo } from './escultores.js';
 import { Animador, GOLPES, ESPECIAIS, MOV, GOLPES_POLICIA } from './anim.js';
 import { FX, faiscas, poeira, brilho, fumaca, estrelas, anel, aviso, cancelarAviso, rastro, ligarFeixe, desligarFeixe } from './fx.js';
@@ -80,7 +80,7 @@ export async function preparar(n, quem) {
   const respiro = () => new Promise((r) => setTimeout(r, 0));
   const fichas = [FICHAS[quem]];
   if (n >= 1) for (const tipo of ['gcm', 'pm', 'gas']) for (const v of [0, 1]) fichas.push(fichaPolicia(tipo, v));
-  await esculpirEmParalelo(fichas.flatMap(tarefasDe));
+  await Promise.all([esculpirEmParalelo(fichas.flatMap(tarefasDe)), prepararMalhas(fichas)]);
   aquecer(FICHAS[quem]); await respiro();
   if (n >= 1) for (const tipo of ['gcm', 'pm', 'gas']) for (const v of [0, 1]) { aquecer(fichaPolicia(tipo, v)); await respiro(); }
 }

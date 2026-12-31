@@ -12,7 +12,7 @@ import * as FXM from './fx.js';
 import { montarCenario } from './cenarios.js';
 import { sfx, musica, passoMusica, abafarMusica } from './som.js';
 import { t, tri, idioma, definirIdioma } from './textos.js';
-import { bonecoDaBanda, POSE_GUARDA, FICHAS, tarefasDe } from './boneco3d.js';
+import { bonecoDaBanda, POSE_GUARDA, FICHAS, tarefasDe, prepararMalhas } from './boneco3d.js';
 import { esculpirEmParalelo } from './escultores.js';
 import { Animador, MOV } from './anim.js';
 import { INTEGRANTES, COMBOS, FASES, nota, formatarTempo } from '../escombro/regras';
@@ -87,7 +87,7 @@ async function montarVitrine() {
   montarCenario('centro');
   camCfg.foco.set(5, 1.1, 0.5); camCfg.dist = 7.5; camCfg.pitch = 0.32;
   const fila = ORDEM.filter(liberado);
-  await esculpirEmParalelo(fila.flatMap((q) => tarefasDe(FICHAS[q])));
+  await Promise.all([esculpirEmParalelo(fila.flatMap((q) => tarefasDe(FICHAS[q]))), prepararMalhas(fila.map((q) => FICHAS[q]))]);
   for (const q of fila) {
     await new Promise((r) => setTimeout(r, 16));
     const b = bonecoDaBanda(q);

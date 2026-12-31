@@ -8,7 +8,11 @@
 import * as THREE from 'three';
 import { M, registrarLuz, limparLuzes } from './motor.js';
 import { acabar, tintaGasta, peDaParede, espelho, LIGADO } from './acabamento.js';
-import { matToon, matContorno, capsula, caixa, instrumento, microfone, papelao } from './boneco3d.js';
+import { matToon, matContorno, capsula, caixa, instrumento as instrumentoVelho, microfone as microfoneVelho, papelao } from './boneco3d.js';
+import { instrumentoNovo, microfoneNovo } from './instrumentos.js';
+import { USAR_MALHA } from './malha.js';
+const instrumento = USAR_MALHA ? instrumentoNovo : instrumentoVelho;
+const microfone = USAR_MALHA ? microfoneNovo : microfoneVelho;
 import * as TX from './texturas.js';
 import { PALETA as P } from '../compartilhado/paleta';
 

@@ -15,6 +15,8 @@ import { modeloDe } from './corpo.js';
 import { modeloCabeca, ROSTO } from './cabeca.js';
 import { OSSOS, REGIOES } from './escultura.js';
 import { geometriaDe } from './geometria.js';
+import { USAR_MALHA, carregarMalha, repDaMalha, temMalha } from './malha.js';
+import { instrumentoNovo, baquetaNova, microfoneNovo } from './instrumentos.js';
 
 // ─── Material toon com luz de borda e flash de acerto ─────
 
@@ -1120,12 +1122,26 @@ const CHAVES = ['rosto', 'camisaLarga', 'meiaTopo', 'braco', 'pernas', 'gordo', 
 export const chaveDe = (f) => CHAVES.map((k) => String(f[k] ?? '')).join('|');
 /** Esculpe a malha antes da hora (tela de carregamento), sem montar o boneco. */
 export function aquecer(f) {
+  if (malhaDe(f)) return; // malha de verdade: não há o que esculpir
   geometriaDe(modeloDe(f).modelo, chaveDe(f), f.resolucao ?? 0.0155);
   if (f.rosto) geometriaDe(modeloCabeca(f).modelo, chaveCabeca(f), RES_CABECA);
 }
 const RES_CABECA = 0.0036; // mais fina: a superfície do rosto fica lisa (sem calombo de grade)
 /** O que esculpir para um boneco (para o worker): corpo e, se tiver, cabeça. */
+/** Carrega as malhas de verdade das fichas que têm uma (com ?corpo=antigo, não faz nada). */
+export async function prepararMalhas(fichas) {
+  if (!USAR_MALHA) return;
+  await Promise.all(fichas.filter((f) => f.malha && temMalha(f.malha)).map(async (f) => {
+    try { f.malhaPronta = PRONTAS[f.malha] = await carregarMalha(f.malha); } catch (e) { console.warn('malha', f.malha, e); }
+  }));
+}
+// malhas já carregadas, por id: o policial ganha uma ficha nova a cada um que nasce (fichaPolicia), então a malha
+// carregada na tela de preparo fica aqui e não só na ficha usada para carregar
+const PRONTAS = {};
+const malhaDe = (f) => f.malhaPronta ?? (USAR_MALHA && f.malha ? PRONTAS[f.malha] : null) ?? null;
 export function tarefasDe(f) {
+  // quem tem malha de verdade não precisa do corpo esculpido (se a malha falhar ao carregar, o boneco esculpe na hora)
+  if (USAR_MALHA && f.malha && temMalha(f.malha)) return [];
   const t = [{ chave: chaveDe(f), tipo: 'corpo', f, h: f.resolucao ?? 0.0155 }];
   if (f.rosto) t.push({ chave: chaveCabeca(f), tipo: 'cabeca', f, h: RES_CABECA });
   return t;
@@ -1135,7 +1151,8 @@ const chaveCabeca = (f) => 'cab|' + JSON.stringify([f.rosto, !!f.barba, !!f.cabe
 // ─── Boneco esculpido + esqueleto ─────────────────────────
 
 const _hc = new THREE.Vector3(), _a3 = new THREE.Vector3(), _b3 = new THREE.Vector3(), _c3 = new THREE.Vector3();
-const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion(), _qd = new THREE.Quaternion(), _qe = new THREE.Quaternion();
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion(), _qd = new THREE.Quaternion(), _qe = new THREE.Quaternion(), _qf = new THREE.Quaternion();
+const TORCE_MAX = 1.9; // giro máximo do punho em volta do antebraço (rad): mais que isso o pulso torce feio
 const _m4 = new THREE.Matrix4(), _um = new THREE.Vector3(1, 1, 1);
 const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3();
 const DICA_BRACO = new THREE.Vector3(0, 0, 1), DICA_PERNA = new THREE.Vector3(0, 0, -1);
@@ -1179,7 +1196,9 @@ const ESC_MAO = REALISTA ? 0.8 : 1;
 export class Boneco {
   constructor(f) {
     this.f = f;
-    const s = this.s = f.escala ?? 1;
+    // a malha já sai do Blender na altura de cada um (Renato 1,66, Lingão 1,77, Henrique 1,88, Jota 1,92): escalaMalha
+    const MM = malhaDe(f);
+    const s = this.s = (MM && f.escalaMalha != null) ? f.escalaMalha : f.escala ?? 1;
     this.grupo = new THREE.Group();
     this.tilt = new THREE.Group();
     this.grupo.add(this.tilt);
@@ -1189,12 +1208,34 @@ export class Boneco {
     this.flash = { value: 0 };
     this.some = { value: 0 };
     this.mats = [];
-    const { modelo, rep } = modeloDe(f);
+    // malha de verdade (padrão; ?corpo=antigo volta ao esculpido): geometria, texturas e juntas vêm do Blender; o resto (ossos, poses) é o mesmo
+    this.malha = MM;
+    const { modelo, rep } = MM ? { modelo: null, rep: repDaMalha(MM.info) } : modeloDe(f);
     this.rep = rep;
     this.base.position.y = rep.PY;
+    let geo, mat;
+    if (MM) {
+      geo = MM.geo;
+      mat = MM.info.partes.map((pt) => {
+        const m = matToon('#ffffff', { map: MM.tex[pt.textura] ?? null, liso: true, rim: pt.rim ?? 0.12, rimCor: pt.rimCor, flash: this.flash, some: this.some, aspereza: pt.aspereza ?? 0.7, transp: !!pt.transp });
+        if (pt.cor) m.color.set(pt.cor);
+        // policiais: a mesma malha em várias peles (tinge a textura da pele da cor da ficha) e óculos só em alguns
+        if (pt.parte === 'pele' && f.tintaPele && MM.info.peleBase) {
+          const a = _cA.set(f.tintaPele), b = _cB.set(MM.info.peleBase);
+          m.color.setRGB(a.r / b.r, a.g / b.g, a.b / b.b);
+        }
+        if (pt.parte === 'oculos' && f.oculos === false) m.visible = false;
+        if (MM.tex[pt.normal]) { m.normalMap = MM.tex[pt.normal]; m.normalScale.setScalar(pt.normalForca ?? 1); }
+        if (pt.metal) m.metalness = pt.metal;
+        if (pt.duplo) m.side = THREE.DoubleSide; // pano sem espessura: o avesso aparece na barra
+        if (pt.transp) { m.alphaTest = 0.4; m.transparent = false; m.side = THREE.DoubleSide; }
+        this.mats.push(m);
+        return m;
+      });
+    } else {
     const base = geometriaDe(modelo, chaveDe(f), f.resolucao ?? 0.0155);
     // geometria da instância: compartilha tudo menos a cor por vértice
-    const geo = new THREE.BufferGeometry();
+    geo = new THREE.BufferGeometry();
     for (const k of ['position', 'normal', 'uv', 'decal', 'marg', 'cil', 'skinIndex', 'skinWeight']) geo.setAttribute(k, base.getAttribute(k));
     geo.setIndex(base.index);
     geo.boundingSphere = base.boundingSphere;
@@ -1202,11 +1243,12 @@ export class Boneco {
     geo.setAttribute('color', c1); geo.setAttribute('cor2', c2);
     if (REALISTA) geo.setAttribute('tecido', atributoTecido(base));
     const atlas = pintarAtlas(f, rep);
-    const mat = matToon('#ffffff', { map: atlas, vertexColors: true, decal: true, rim: REALISTA ? 0.16 : 0.3, flash: this.flash, some: this.some, liso: REALISTA, tecido: REALISTA, aspereza: 0.86 });
+    mat = matToon('#ffffff', { map: atlas, vertexColors: true, decal: true, rim: REALISTA ? 0.16 : 0.3, flash: this.flash, some: this.some, liso: REALISTA, tecido: REALISTA, aspereza: 0.86 });
     this.mats.push(mat);
+    }
     this.contorno = matContorno('#160c18', 0.016, this.some);
-    this.escCabeca = new THREE.Vector3().setScalar(f.escCabeca ?? ESC_CABECA);
-    this.escMao = new THREE.Vector3().setScalar(f.escMao ?? ESC_MAO);
+    this.escCabeca = new THREE.Vector3().setScalar(MM ? 1 : f.escCabeca ?? ESC_CABECA);
+    this.escMao = new THREE.Vector3().setScalar(MM ? 1 : f.escMao ?? ESC_MAO);
 
     // ossos (filhos do tilt, matriz calculada à mão a cada quadro)
     const R0 = this.R0 = {};
@@ -1221,9 +1263,25 @@ export class Boneco {
     R0.pescoco = [V(rep.N0), qI]; R0.cabeca = [V(rep.Hd0), qI];
     for (const i of [0, 1]) {
       const L = i ? 'L' : 'R';
-      R0['braco' + L] = [V(rep.S[i]), qBR[i]]; R0['ante' + L] = [V(rep.E[i]), qBR[i]]; R0['mao' + L] = [V(rep.W[i]), qBR[i]];
+      if (MM) {
+        // braço da malha não é reto: o repouso de cada osso segue o próprio segmento, igual ao aplicar()
+        const cima = V(rep.E[i]).sub(V(rep.S[i])).normalize(), baixo = V(rep.W[i]).sub(V(rep.E[i])).normalize(), lado = new THREE.Vector3();
+        const qb = referencial(cima, baixo, DICA_BRACO, new THREE.Quaternion(), lado), qa = referencialLado(baixo, lado, new THREE.Quaternion());
+        R0['braco' + L] = [V(rep.S[i]), qb]; R0['ante' + L] = [V(rep.E[i]), qa]; R0['mao' + L] = [V(rep.W[i]), qa];
+      } else { R0['braco' + L] = [V(rep.S[i]), qBR[i]]; R0['ante' + L] = [V(rep.E[i]), qBR[i]]; R0['mao' + L] = [V(rep.W[i]), qBR[i]]; }
       R0['coxa' + L] = [V(rep.Q[i]), qCoxa[i]]; R0['canela' + L] = [V(rep.K[i]), qCanela[i]]; R0['pe' + L] = [V(rep.A[i]), qI];
     }
+    // malha de punho fechado: o Blender mede o furo do punho (G) e o eixo dele (g, do dedinho para o indicador);
+    // o objeto da mão fica preso ao osso como se fosse parte da malha (+Y saindo pelo lado do polegar, +Z para os dedos)
+    this.pega = MM && rep.G ? [0, 1].map((i) => {
+      const qa = R0[i ? 'maoL' : 'maoR'][1];
+      const Y = V(rep.g[i]).normalize(), fr = V(rep.W[i]).sub(V(rep.E[i])).normalize();
+      const Z = fr.addScaledVector(Y, -fr.dot(Y)).normalize(), X = new THREE.Vector3().crossVectors(Y, Z);
+      const qObj = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+      const qi = qa.clone().invert();
+      const q = qi.multiply(qObj);
+      return { p: V(rep.G[i]).sub(V(rep.W[i])).applyQuaternion(qa.clone().invert()), q, y: new THREE.Vector3(0, 1, 0).applyQuaternion(q) };
+    }) : null;
     this.ossos = {};
     const bones = [], inversas = [];
     for (const nome of OSSOS) {
@@ -1249,10 +1307,11 @@ export class Boneco {
     this.corpo = corpo;
 
     // peças rígidas presas aos ossos
-    if (f.rosto) this.montarRosto(f);
+    if (MM) this.cab = MM.info.cabeca ?? null; // rosto, olhos e cabelo já estão na malha
+    else if (f.rosto) this.montarRosto(f);
     else this.montarCabeca(f);
     this.J = { omb: [new THREE.Vector3(), new THREE.Vector3()], cot: [new THREE.Vector3(), new THREE.Vector3()], pun: [new THREE.Vector3(), new THREE.Vector3()], qua: [new THREE.Vector3(), new THREE.Vector3()], joe: [new THREE.Vector3(), new THREE.Vector3()], tor: [new THREE.Vector3(), new THREE.Vector3()] };
-    this.dim = { braco: 0.29 * rep.KB, ante: 0.27 * rep.KB, coxa: Math.hypot(rep.K[0][0] - rep.Q[0][0], rep.K[0][1] - rep.Q[0][1], rep.K[0][2] - rep.Q[0][2]), canela: Math.hypot(rep.A[0][0] - rep.K[0][0], rep.A[0][1] - rep.K[0][1], rep.A[0][2] - rep.K[0][2]) };
+    this.dim = { braco: rep.braco ?? 0.29 * rep.KB, ante: rep.ante ?? 0.27 * rep.KB, coxa: Math.hypot(rep.K[0][0] - rep.Q[0][0], rep.K[0][1] - rep.Q[0][1], rep.K[0][2] - rep.Q[0][2]), canela: Math.hypot(rep.A[0][0] - rep.K[0][0], rep.A[0][1] - rep.K[0][1], rep.A[0][2] - rep.K[0][2]) };
     this.pose = Float32Array.from(POSE_PARADO);
     this.grupo.scale.setScalar(s);
     this.objetoMao = [null, null];
@@ -1411,9 +1470,10 @@ export class Boneco {
     else { this.ossos.peito.add(this.instr); this.instr.position.copy(this.instrLocal.p); this.instr.quaternion.copy(this.instrLocal.q); }
   }
   /** Objeto preso ao punho (baqueta, cassetete, microfone). */
-  segurar(i, obj, ajuste) {
+  segurar(i, obj, ajuste, { boca = 0 } = {}) {
     if (this.objetoMao[i]) this.base.remove(this.objetoMao[i].obj);
-    this.objetoMao[i] = obj ? { obj, ajuste } : null;
+    // boca: distância do punho ao globo do microfone (malha de punho fechado: o globo procura a boca no grito)
+    this.objetoMao[i] = obj ? { obj, ajuste, boca } : null;
     if (obj) this.base.add(obj);
   }
 
@@ -1451,12 +1511,60 @@ export class Boneco {
       this._osso('braco' + L, S, referencial(cima, baixo, DICA_BRACO, _qd, lado));
       const qA = referencialLado(baixo, lado, _qe);
       this._osso('ante' + L, J.cot[i], qA);
-      this._osso('mao' + L, J.pun[i], qA, this.escMao);
+      // punho fechado: gira a mão no eixo do antebraço até o polegar apontar para onde o objeto tem que sair
+      // (braço dobrado: para o lado em que o cotovelo dobra; quase reto: para a frente do corpo). Sem isso o punho
+      // herdava a torção do repouso e o microfone do grito saía para trás da cabeça.
+      let qMao = qA;
+      if (this.pega) {
+        const fr = _tB.set(0, 0, 1).applyQuaternion(qP);
+        fr.addScaledVector(baixo, -fr.dot(baixo)).normalize();
+        const w = Math.min(1, Math.max(0, (_tC.crossVectors(cima, baixo).length() - 0.15) / 0.3));
+        const zM = _tA.set(0, 0, 1).applyQuaternion(qA);
+        fr.lerp(zM, w * w * (3 - 2 * w)).addScaledVector(baixo, -fr.dot(baixo)).normalize();
+        const t = _tA.copy(this.pega[i].y).applyQuaternion(qA);
+        t.addScaledVector(baixo, -t.dot(baixo)).normalize();
+        const ang = Math.atan2(_tC.crossVectors(t, fr).dot(baixo), t.dot(fr));
+        qMao = _qf.setFromAxisAngle(baixo, Math.max(-TORCE_MAX, Math.min(TORCE_MAX, ang))).multiply(qA);
+      }
+      this._osso('mao' + L, J.pun[i], qMao, this.escMao);
       // objeto na mão
       const om = this.objetoMao[i];
-      if (om) {
+      if (om && this.pega) { // punho fechado: preso ao osso da mão, no furo do punho
+        om.obj.position.copy(this.pega[i].p).applyQuaternion(qMao).add(J.pun[i]);
+        om.obj.quaternion.copy(qMao).multiply(this.pega[i].q);
+        if (om.ajuste) om.obj.quaternion.multiply(om.ajuste);
+        if (om.boca) { // microfone perto do rosto: mira na boca e escorrega no punho até o globo chegar nela
+          const B = r.B ?? [0, r.Hd0[1] + 0.005, r.Hd0[2] + 0.105];
+          // (o centro do globo fica 3,5 cm na frente do lábio: o globo encosta na boca sem entrar nela)
+          const boca = _tA.set(B[0] - r.Hd0[0], B[1] - r.Hd0[1], B[2] - r.Hd0[2] + 0.035).applyMatrix4(this.ossos.cabeca.matrix);
+          const d = _tC.subVectors(boca, om.obj.position), dist = d.length() || 1;
+          d.divideScalar(dist);
+          // a mira começa a 54 cm da boca e já está inteira a 34 cm: no grito a cabeça vai para trás antes de o punho
+          // chegar, e com a mira pela metade o microfone ficava em pé na frente do olho (a guarda fica a ~68 cm: não muda)
+          const k = Math.min(1, Math.max(0, (dist - 0.34) / 0.2)), w = 1 - k * k * (3 - 2 * k);
+          if (w > 0) {
+            const Y0 = _tB.set(0, 1, 0).applyQuaternion(om.obj.quaternion);
+            const alvo = _tD.copy(Y0).lerp(d, w).normalize();
+            om.obj.quaternion.premultiply(_qg.setFromUnitVectors(Y0, alvo));
+            om.obj.position.addScaledVector(alvo, Math.max(-0.14, Math.min(0, dist - om.boca)) * w);
+          }
+        }
+      } else if (om) {
         om.obj.position.copy(J.pun[i]).addScaledVector(baixo, 0.06 * this.escMao.x);
-        om.obj.quaternion.setFromUnitVectors(CIMA, baixo);
+        // malha: no referencial da mão (Z do lado do polegar), então a ponta sai por cima do punho fechado;
+        // o antigo girava do "para cima" até o antebraço e a ponta saía pelo lado do dedinho
+        if (this.malha) {
+          // polegar = lado para onde o cotovelo dobra (Z da mão); com o braço quase reto essa direção fica instável
+          // (e cai para dentro), então aí ele aponta para a frente do corpo
+          const dobra = _tC.crossVectors(cima, baixo).length();
+          const zM = _tA.set(0, 0, 1).applyQuaternion(qA);
+          const fr = _tB.set(0, 0, 1).applyQuaternion(qP);
+          fr.addScaledVector(baixo, -fr.dot(baixo)).normalize();
+          const w = Math.min(1, Math.max(0, (dobra - 0.15) / 0.3));
+          fr.lerp(zM, w * w * (3 - 2 * w)).addScaledVector(baixo, -fr.dot(baixo)).normalize();
+          _mM.makeBasis(_tC.crossVectors(baixo, fr), baixo, fr);
+          om.obj.quaternion.setFromRotationMatrix(_mM);
+        } else om.obj.quaternion.setFromUnitVectors(CIMA, baixo);
         if (om.ajuste) om.obj.quaternion.multiply(om.ajuste);
       }
       // perna
@@ -1486,7 +1594,7 @@ export class Boneco {
 
   setFlash(v) { this.flash.value = v; }
   setSome(v) { this.some.value = v; }
-  descartar() { for (const m of this.mats) { m.map?.dispose?.(); m.dispose(); } }
+  descartar() { for (const m of this.mats) { if (!this.malha) m.map?.dispose?.(); m.dispose(); } }
 }
 const _eu = new THREE.Euler();
 const _pv = new THREE.Vector3();
@@ -1495,6 +1603,9 @@ const _dc = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _dir2 = new THREE.Vector3();
 const _eixoInstr = new THREE.Vector3(1, 0, 0);
+const _tA = new THREE.Vector3(), _tB = new THREE.Vector3(), _tC = new THREE.Vector3(), _tD = new THREE.Vector3(), _mM = new THREE.Matrix4();
+const _qg = new THREE.Quaternion();
+const _cA = new THREE.Color(), _cB = new THREE.Color();
 
 // ─── Objetos de mão e instrumentos ────────────────────────
 
@@ -1512,11 +1623,12 @@ export function baqueta() {
 }
 export function cassetete() {
   const g = new THREE.Group();
-  const m = malha(capsula(0.02, 0.018, 0.55, 8), matToon(P.preto, { rim: 0.8 }));
+  // mais fino que o antigo: com o contorno preto em volta, o de 2 cm parecia uma lâmina de espada na mão da malha
+  const m = malha(capsula(0.016, 0.014, 0.55, 10), matToon(P.preto, { rim: 0.8 }));
   m.position.y = -0.08;
   comContorno(m, contornoPadrao());
-  const cabo = malha(new THREE.CylinderGeometry(0.014, 0.014, 0.14, 8), matToon(P.noite, { rim: 0.5 }));
-  cabo.rotation.z = Math.PI / 2; cabo.position.set(0, 0.06, 0);
+  const cabo = malha(new THREE.CylinderGeometry(0.011, 0.011, 0.1, 8), matToon(P.noite, { rim: 0.5 }));
+  cabo.rotation.z = Math.PI / 2; cabo.position.set(0.02, 0.06, 0);
   g.add(m, cabo);
   return g;
 }
@@ -1565,6 +1677,7 @@ export const FICHAS = {
   igor: {
     // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
     foto: { id: 'igor', olhos: [[97, 111], [144, 109]], boca: [120, 145], testa: 0.1, largura: 0.088, baixo: 0.05 },
+    malha: 'igor', escalaMalha: 1, // malha: base humana do MakeHuman (ferramentas/blender)
     camisaLarga: true, pele: '#c08d68', cabelo: P.noite, cabeloBarba: '#2a2220', camisa: PRETO, calca: PRETO, estilo: 'careca', barba: true, alargador: true, gordura: 0.5, bermuda: true, meia: true, meiaListrada: true, meiaTopo: 0.34, corMeia: '#18161c', corListra: '#8e8b97', manga: 0.8, estampa: 'ESCOMBRO', estampaTipo: 'raio', sapato: P.noite, sola: P.papel, instrumento: 'baixo', cor: P.neon_roxo, escala: 1.0, olhos: '#24160f', labio: '#a2684f',
     rosto: { larg: 1.03, cranio: 1.04, alturaCranio: 1.02, mandibula: 1.02, queixo: 1.0, nariz: 0.95, narizLarg: 1.18, macas: 1.08, bochecha: 0.25, labios: 1.15, olhoAberto: 0.36, olhoInc: 0.1, olheira: 0.4, sobr: { esp: 1.15, cai: 0.35, arco: -0.15 }, barba: { esp: 0.011, comp: 0.036, ponta: 0.4, canto: [0.031, 1.62], costeleta: [0.09, 1.672], atras: -0.035 } },
   },
@@ -1573,6 +1686,7 @@ export const FICHAS = {
   pucci: {
     // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
     foto: { id: 'pucci', olhos: [[96, 111], [145, 109]], boca: [116, 152], testa: 0.045, largura: 0.08, baixo: 0.02 },
+    malha: 'pucci', escalaMalha: 1, // malha: base humana do MakeHuman (ferramentas/blender)
     camisaLarga: true, pele: '#c99a74', cabelo: '#1b161a', camisa: PRETO, calca: '#1c1a22', estilo: 'bone', abaReta: true, abaBaixo: '#3a2f2a', estampaBone: 'verde', cabelao: true, tatuagem: true, tatuagemCor: true, magro: true, braco: 1.1, escala: 1.03, estampa: 'HC', estampaTipo: 'tonal', sapato: P.noite, sola: '#2a2730', instrumento: 'baquetas', cor: P.laranja, semente: 11, olhos: '#24160f', labio: '#ad7a63',
     rosto: { larg: 0.93, mandibula: 0.88, queixo: 0.9, rostoComprido: 0.15, queixoFrente: 0.006, nariz: 0.9, narizLarg: 0.95, macas: 1.2, bochecha: -0.5, labios: 0.72, focinho: 0.65, olhoAberto: 0.3, olhoInc: 0.06, olheira: 0.6, vincos: 0.4, sorriso: 0.8, sobr: { esp: 0.8, cai: -0.2, arco: 0.4, sobe: 1 }, sombraBarba: 0.5 },
   },
@@ -1581,6 +1695,7 @@ export const FICHAS = {
   renato: {
     // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
     foto: { id: 'renato', olhos: [[99, 110], [141, 111]], boca: [118, 165], testa: 0.045, largura: 0.082, baixo: 0.06, pelo: 0 },
+    malha: 'renato', escalaMalha: 1, // malha: base humana do MakeHuman (ferramentas/blender)
     camisaLarga: true, pele: '#e2b39a', cabelo: '#9c958a', cabeloBarba: '#c4bdb1', cabeloBarba2: '#9d958a', corSobr: '#9a8a70', rugas: true, camisa: PRETO, calca: PRETO, estilo: 'boneCurto', cobertura: P.noite, barba: true, tatuagem: true, tatuagemPerna: true, bermuda: true, escala: 0.93, estampa: 'Escombro', estampaTipo: 'gotico', sapato: P.noite, sola: P.papel, instrumento: 'guitarra', cor: P.neon_ciano, semente: 5, olhos: '#5b9cc4', labio: '#bf8576',
     rosto: { larg: 0.95, rostoComprido: 1, mandibula: 0.94, queixo: 0.94, nariz: 1.08, narizLarg: 0.96, macas: 0.95, labios: 0.9, olhoAberto: 0.72, olhoInc: -0.06, olheira: 0.5, rugas: 1, rubor: 0.3, vincos: 0.6, sobr: { esp: 0.8, cai: -0.4, arco: 0.6 }, barba: { esp: 0.013, comp: 0.055, ponta: 0.55, mescla: true, canto: [0.03, 1.63], costeleta: [0.09, 1.7], bigode: 1.15 } },
   },
@@ -1589,6 +1704,7 @@ export const FICHAS = {
   vocal: {
     // rosto da foto da banda (banda1: sofá, 2026), pontos em pixels do recorte em rostos/
     foto: { id: 'vocal', olhos: [[98, 111], [142, 110]], boca: [130, 147], testa: 0.04, largura: 0.088, baixo: 0.04 },
+    malha: 'vocal', escalaMalha: 1, // malha: base humana do MakeHuman (ferramentas/blender)
     camisaLarga: true, pele: '#dcab8c', cabelo: '#1d1512', cabeloBarba: '#2b211d', camisa: PRETO, calca: PRETO, estilo: 'bone', abaReta: true, abaBaixo: '#4a3b33', estampaBone: 'emblema', cobertura: P.noite, barba: true, gordura: 0.6, musculo: 0.45, largo: true, tatuagem: true, tatuagemPerna: true, bermuda: true, escala: 1.08, estampa: 'ESCOMBRO', estampaTipo: 'pequena', sapato: P.noite, sola: P.branco, instrumento: 'microfone', cor: P.vermelho, semente: 21, olhos: '#24160f', labio: '#b88070',
     rosto: { larg: 1.07, cranio: 1.03, mandibula: 1.06, queixo: 1.08, nariz: 0.98, narizLarg: 1.12, macas: 1.0, bochecha: 0.35, labios: 1.05, olhoAberto: 0.28, olhoInc: 0.02, olheira: 0.5, rubor: 0.2, sobr: { esp: 1.3, cai: 0.5, arco: 0.1 }, barba: { esp: 0.008, comp: 0.032, ponta: 0.2, largo: 0.006, canto: [0.031, 1.618], costeleta: [0.09, 1.66] } },
   },
@@ -1625,10 +1741,25 @@ export function fichaPolicia(tipo, semente = 1) {
   const alt = 0.98 + sorte() * 0.08;
   const gordo = v === 1, bigode = v === 1;
   const res = 0.019;
-  if (tipo === 'gcm') return { pele, cabelo: P.noite, camisa: P.marinho, calca: P.marinho, estilo: 'boneGcm', cobertura: P.marinho, bigode, oculos, colete: P.noite, textoColete: 'GCM', bracao: P.azul, distintivo: true, semente, sapato: P.preto, sola: P.noite, bota: true, bravo: true, escala: alt, cor: P.azul, corCinto: P.preto, gordura: gordo ? 0.6 : 0, resolucao: res };
-  if (tipo === 'gas') return { pele, cabelo: P.noite, camisa: P.asfalto, calca: P.asfalto, estilo: 'capacete', cobertura: P.noite, mascara: true, mangaLonga: true, colete: '#2a2a30', textoColete: 'CHOQUE', semente, sapato: P.preto, sola: P.noite, bota: true, luva: P.noite, bravo: true, escala: 1.04, gordura: gordo ? 0.5 : 0, resolucao: res };
+  // malha (Blender): a mesma farda e corpo por tipo e variação; pele tingida, altura e óculos por policial
+  const malhaP = { malha: (tipo === 'gas' ? 'choque' : tipo) + v, escalaMalha: 0.97 + (alt - 0.98) * 0.75, tintaPele: pele, oculos };
+  if (tipo === 'gcm') return { ...malhaP, pele, cabelo: P.noite, camisa: P.marinho, calca: P.marinho, estilo: 'boneGcm', cobertura: P.marinho, bigode, oculos, colete: P.noite, textoColete: 'GCM', bracao: P.azul, distintivo: true, semente, sapato: P.preto, sola: P.noite, bota: true, bravo: true, escala: alt, cor: P.azul, corCinto: P.preto, gordura: gordo ? 0.6 : 0, resolucao: res };
+  if (tipo === 'gas') return { ...malhaP, oculos: false, pele, cabelo: P.noite, camisa: P.asfalto, calca: P.asfalto, estilo: 'capacete', cobertura: P.noite, mascara: true, mangaLonga: true, colete: '#2a2a30', textoColete: 'CHOQUE', semente, sapato: P.preto, sola: P.noite, bota: true, luva: P.noite, bravo: true, escala: 1.04, gordura: gordo ? 0.5 : 0, resolucao: res };
   // PM: farda cinza, quepe com faixa vermelha, colete preto, coturno.
-  return { pele, cabelo: P.noite, camisa: P.cimento, calca: P.concreto, estilo: 'quepe', cobertura: P.cimento, faixaQuepe: P.vermelho, bigode, oculos, colete: P.noite, textoColete: 'POLÍCIA', bracao: P.vermelho, distintivo: true, semente, sapato: P.preto, sola: P.noite, bota: true, bravo: true, gordura: gordo ? 0.8 : 0, escala: alt + 0.02, corCinto: P.preto, resolucao: res };
+  return { ...malhaP, pele, cabelo: P.noite, camisa: P.cimento, calca: P.concreto, estilo: 'quepe', cobertura: P.cimento, faixaQuepe: P.vermelho, bigode, oculos, colete: P.noite, textoColete: 'POLÍCIA', bracao: P.vermelho, distintivo: true, semente, sapato: P.preto, sola: P.noite, bota: true, bravo: true, gordura: gordo ? 0.8 : 0, escala: alt + 0.02, corCinto: P.preto, resolucao: res };
+}
+
+/** Baixo e guitarra nas costas como espada: corpo no alto das costas, braço descendo na diagonal até a cabeça do
+ * instrumento perto do quadril direito, cordas viradas para fora. A distância das costas sai da malha (camiseta larga). */
+function costasEspada(b, k) {
+  const X = new THREE.Vector3(-0.5, -0.866, 0); // braço do instrumento: desce 30° para a direita do boneco (x < 0)
+  const Z = new THREE.Vector3(0, 0, -1); // tampo e cordas para fora das costas
+  const Y = new THREE.Vector3().crossVectors(Z, X);
+  const r = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+  const rep = b.rep;
+  const yOmbro = (rep.S[0][1] + rep.S[1][1]) / 2;
+  const meia = k === 'baixo' ? 0.024 : 0.026; // meia espessura do corpo do instrumento
+  return { p: [0.08, yOmbro - 0.16, (rep.costasZ ?? -0.14) - meia - 0.012], r };
 }
 
 /** Monta o boneco de um integrante, com instrumento e objetos de mão. */
@@ -1637,14 +1768,19 @@ export function bonecoDaBanda(quem) {
   const b = new Boneco(f);
   const k = f.instrumento;
   if (k === 'baixo' || k === 'guitarra') {
-    const ins = instrumento(k === 'baixo' ? 'baixo' : 'guitarra');
-    b.porInstrumento(ins, { p: [-0.16, 1.02, -0.2 - (f.gordo ? 0.06 : 0) - (f.gordura ?? 0) * 0.04], r: new THREE.Euler(0, 0, 0.78) });
+    const ins = (USAR_MALHA ? instrumentoNovo : instrumento)(k === 'baixo' ? 'baixo' : 'guitarra');
+    if (USAR_MALHA) b.porInstrumento(ins, costasEspada(b, k));
+    else b.porInstrumento(ins, { p: [-0.16, 1.02, -0.2 - (f.gordo ? 0.06 : 0) - (f.gordura ?? 0) * 0.04], r: new THREE.Euler(0, 0, 0.78) });
   }
+  // punho fechado (malha nova): o eixo do furo sai pelo polegar e o objeto inclina para o lado dos dedos
+  // (baqueta: pegada de bateria; microfone: no grito o globo sobe do punho até a boca)
+  const punho = !!b.pega, X1 = new THREE.Vector3(1, 0, 0);
   if (k === 'baquetas') {
-    const aj = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9);
-    b.segurar(0, baqueta(), aj); b.segurar(1, baqueta(), aj);
+    const aj = new THREE.Quaternion().setFromAxisAngle(X1, punho ? 0.6 : 0.9);
+    const bq = USAR_MALHA ? baquetaNova : baqueta;
+    b.segurar(0, bq(), aj); b.segurar(1, bq(), aj);
   }
-  if (k === 'microfone') b.segurar(1, microfone(), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.2));
+  if (k === 'microfone') b.segurar(1, (USAR_MALHA ? microfoneNovo : microfone)(), new THREE.Quaternion().setFromAxisAngle(X1, punho ? 0.85 : 1.2), { boca: punho ? 0.196 : 0 });
   b.quem = quem;
   b.cor = f.cor;
   return b;
@@ -1653,7 +1789,8 @@ export function bonecoDaBanda(quem) {
 export function bonecoPolicial(tipo, semente) {
   const f = fichaPolicia(tipo, semente);
   const b = new Boneco(f);
-  if (tipo !== 'gas') b.segurar(0, cassetete(), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.35));
+  // punho fechado (malha): o furo já sai inclinado, então o cassetete gira menos para ficar na mão
+  if (tipo !== 'gas') b.segurar(0, cassetete(), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), b.pega ? 1.0 : 1.35));
   return b;
 }
 
